@@ -26,6 +26,10 @@ The web terminal and [Serial over LAN](BMC.md#serial-console-over-ipmi-serial-ov
 - Opening a port takes `flock(LOCK_EX)` and `TIOCEXCL` as well, and refuses a port whose lock file (`/var/lock/LCK..ttyS1`) names a running process. This covers programs outside the server.
 - A holder is released when its object ends (a lease that cannot be forgotten), including when the function is turned off or fails to start.
 
+## Cube Full: one port, with flow control
+
+This build muxes UART1 onto all four header UART pins of the Cube Full, so it has RTS/CTS and there is no `/dev/ttyS2`. The pads labelled UART2 are TX and RX of `/dev/ttyS1`; the pads labelled UART1 TX and RX are RTS and CTS. A device without flow control still works on TX and RX with it switched off.
+
 ## Where to see it
 
 `GET /api/serial/ports` (administrators) gives every known port, whether it exists, and its holder. The port lists in **Settings > Computer > KVM switch > Connection** offer the header's two UARTs, and the serial terminal's profiles and its port list show a port that a function holds greyed, with the name of that function; such a port cannot be connected to until the function is turned off. A port that is configured and not present stays selectable, so that a cable that is plugged in later is found.
