@@ -6,10 +6,14 @@
 
 namespace nkos::soc {
 
+std::string boot_reason();
+
 inline constexpr RateTier rate_tiers[] = {{0, 0, 120}};
 inline constexpr int frequencies[] = {208, 500, 800, 1200};
 inline constexpr std::string_view cpufreq_drivers[] = {"cpufreq-dt"};
 inline constexpr std::string_view thermal_zones[] = {"soc-thermal"};
+inline constexpr std::string_view packages[] = {"nanokvm-musl", "nanokvm-npu", "nanokvm-rustdesk", "nanokvm-host-sensors"};
+inline constexpr std::string_view services[] = {"nkos-state", "nkos-ssh-state", "nkos-data", "nkos-video"};
 
 inline constexpr Chip chip{
 	.usb = {.endpoints = {.in = 7, .out = 7, .total = 14}, .max_in = 30},
@@ -30,6 +34,7 @@ inline constexpr Chip chip{
 		.watermark_region_driver = false,
 		.receiver_stock_edid = true,
 		.hdmi_audio = true,
+		.mjpeg_changes = false,
 	},
 	.vision = {
 		.bundled = true,
@@ -52,7 +57,10 @@ inline constexpr Chip chip{
 		.hwmon = std::span<const std::string_view>{},
 	},
 	.system = {
-		.service = "nkos-server",
+		.services = services,
+		.boot_image = "/usr/lib/nanokvm/boot/kernel.img",
+		.package_directory = "ax630c",
+		.packages = packages,
 		// The policy and the keys are mounted from persistent state at boot.
 		.ssh_state_service = "nkos-ssh-state",
 		.unique_id_file = "/sys/class/net/eth0/address",
@@ -62,7 +70,13 @@ inline constexpr Chip chip{
 		.shutdown_action = "::shutdown:/usr/sbin/nkos-shutdown",
 		// Both models run with one device tree.
 		.unidentified_board = "pro-desk",
+		// AES-GCM takes two thirds of the time of AES-CCM here (docs/STORAGE-TRANSFER-SAFETY.md).
+		.smb_ccm = false,
+		.boot_reason = boot_reason,
 	},
+	// A lone audio packet is sooner done on the CPU. The engine does a whole AES-GCM packet; HMAC-SHA1 leaves a hash
+	// to the CPU (docs/ACCELERATORS.md, EIP-130).
+	.crypto = {.srtp_bytes = 960, .srtp_gcm_bytes = 320, .srtp_gcm = true},
 };
 
 } // namespace nkos::soc

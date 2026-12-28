@@ -71,6 +71,55 @@ std::string Sha256::hex(std::string_view bytes)
 	return out;
 }
 
+FollowingSha256::FollowingSha256(int fd) : fd_(fd), thread_([this] { run(); }) {}
+
+FollowingSha256::~FollowingSha256()
+{
+	stop_.fire();
+	if (thread_.joinable()) thread_.join();
+}
+
+void FollowingSha256::run()
+{
+	// Behind the interactive work, as curl.
+	::setpriority(PRIO_PROCESS, static_cast<id_t>(::gettid()), 10);
+	std::vector<char> buf(256 << 10);
+	for (std::int64_t at = 0; !stop_.fired();) {
+		// In this order: what is there after the last write is the end.
+		const bool whole = whole_.fired();
+		struct stat st{};
+		if (::fstat(fd_, &st) != 0) {
+			error_ = Error::of(go::errno_text(errno));
+			break;
+		}
+		const std::int64_t left = st.st_size - at;
+		if (!whole && left < static_cast<std::int64_t>(buf.size())) {
+			// Whole buffers only: short pieces cost the hash engine more than they bring.
+			(void)stop_.wait_until(SteadyClock::now() + std::chrono::milliseconds(20));
+			continue;
+		}
+		if (left <= 0) break;
+		const ssize_t n = ::pread(fd_, buf.data(), buf.size(), at);
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) {
+			error_ = Error::of(n < 0 ? go::errno_text(errno) : "unexpected EOF");
+			break;
+		}
+		hash_.update(std::string_view(buf.data(), static_cast<std::size_t>(n)));
+		at += n;
+	}
+	ended_.fire();
+}
+
+Error FollowingSha256::digest(const std::function<bool()> &canceled, std::string &out)
+{
+	whole_.fire();
+	while (!ended_.wait_until(SteadyClock::now() + std::chrono::milliseconds(100)))
+		if (canceled()) return Error::of("context canceled", "canceled");
+	if (!error_) out = hash_.digest();
+	return error_;
+}
+
 // --- Policies ---
 
 Error file_image_budget(int fd, std::int64_t &budget)
@@ -375,7 +424,7 @@ ImageHeaders read_image_headers(const std::string &path)
 
 std::vector<std::string> curl_image_args(const std::string &url, const std::string &headers, bool prefer_chacha)
 {
-	std::vector<std::string> args{"--disable", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "10",
+	std::vector<std::string> args{"--disable", "--silent", "--show-error", "--fail", "--globoff", "--location", "--max-redirs", "10",
 	                              "--connect-timeout", "10", "--speed-limit", "1", "--speed-time", "60",
 	                              "--proto", "=http,https", "--proto-redir", "=http,https", "--tlsv1.2", "--dump-header", headers};
 	if (go::to_lower(url).starts_with("https:")) {
@@ -453,6 +502,7 @@ struct DownloadService {
 	std::mutex mu;
 	std::shared_ptr<Context> cancel;
 	std::shared_ptr<Event> done;
+	std::string upload_id;  // the page's name for the running upload; empty for a download, or a client without one
 	std::string status = "idle", file, percentage, error;
 	TransferProgress progress;
 	bool torrent = false;  // the running download is a BitTorrent one
@@ -471,7 +521,8 @@ DownloadService &downloads()
 	return s;
 }
 
-std::shared_ptr<Event> begin_download(const std::string &file, std::shared_ptr<Context> cancel, Error &err)
+std::shared_ptr<Event> begin_download(const std::string &file, std::shared_ptr<Context> cancel, Error &err,
+                                      const std::string &upload_id = {})
 {
 	auto &s = downloads();
 	std::lock_guard lock(s.mu);
@@ -493,6 +544,7 @@ std::shared_ptr<Event> begin_download(const std::string &file, std::shared_ptr<C
 	auto done = std::make_shared<Event>();
 	s.cancel = std::move(cancel);
 	s.done = done;
+	s.upload_id = upload_id;
 	s.status = "in_progress";
 	s.file = file;
 	s.error.clear();
@@ -554,6 +606,7 @@ void finish_download(const std::shared_ptr<Event> &done, const std::string &stat
 		if (s.done != done) return;
 		s.cancel = nullptr;
 		s.done = nullptr;
+		s.upload_id.clear();
 		s.status = status;
 		s.error = status == "failed" ? error : std::string();
 		s.file.clear();
@@ -602,7 +655,7 @@ Error install(const std::function<bool()> &canceled, const std::string &temp, co
 	return install_image(canceled, temp, dest);
 }
 
-// The curl child of one attempt: its standard output is the image (or a pipe when the bytes are hashed here).
+// The curl child of one attempt: its standard output is the image (or a pipe when the bytes are unpacked here).
 struct Child {
 	pid_t pid = -1;
 	int pipe = -1;
@@ -658,7 +711,10 @@ Error curl_transfer(const std::shared_ptr<Context> &ctx, const std::string &url,
                     const std::optional<std::string> &expected, std::function<void(const TransferProgress &)> progress,
                     ImageResume *resume, Unpacker *unpack = nullptr)
 {
-	const Unpacker::Write unpacked = [dst](std::string_view data) { return write_all(dst, data); };
+	// A piece as sent can unpack to hundreds of MiB: a cancel ends it in between.
+	const Unpacker::Write unpacked = [ctx, dst](std::string_view data) {
+		return ctx->canceled() ? Error::of("context canceled", "canceled") : write_all(dst, data);
+	};
 	std::atomic<std::int64_t> received{0};  // with unpack
 	auto checkpoint = [&] {
 		if (!unpack) (void)save_image_resume(image_resume_path, *resume);
@@ -677,19 +733,9 @@ Error curl_transfer(const std::shared_ptr<Context> &ctx, const std::string &url,
 		std::string path;
 		~Remove() { ::unlink(path.c_str()); }
 	} remove_headers{header_path};
-	Sha256 hasher;
-	if (expected && offset > 0) {
-		std::vector<char> buf(256 << 10);
-		for (std::int64_t at = 0; at < offset;) {
-			if (ctx->canceled()) return Error::of("context canceled", "canceled");
-			ssize_t n = ::pread(dst, buf.data(), static_cast<std::size_t>(std::min<std::int64_t>(offset - at, static_cast<std::int64_t>(buf.size()))), at);
-			if (n < 0 && errno == EINTR) continue;
-			if (n <= 0) return Error::of(n < 0 ? go::errno_text(errno) : "unexpected EOF");
-			hasher.update(std::string_view(buf.data(), static_cast<std::size_t>(n)));
-			at += n;
-		}
-		if (ctx->canceled()) return Error::of("context canceled", "canceled");
-	}
+	Sha256 hasher;  // with unpack: of the file as sent
+	std::optional<FollowingSha256> follower;
+	if (expected && !unpack) follower.emplace(dst);
 	TransferMeter meter(offset);
 	bool prefer_chacha = true;
 	int idle = 0;
@@ -731,8 +777,8 @@ Error curl_transfer(const std::shared_ptr<Context> &ctx, const std::string &url,
 					progress(meter.sample(unpack ? received.load() : st.st_size, total, SteadyClock::now()));
 			}
 		});
-		Child child = spawn_curl(args, dst, expected.has_value() || unpack);
-		Error copy_error, unpack_error;
+		Child child = spawn_curl(args, dst, unpack != nullptr);
+		Error unpack_error;
 		int status = 0;
 		bool started = child.pid > 0;
 		if (started) {
@@ -749,12 +795,8 @@ Error curl_transfer(const std::shared_ptr<Context> &ctx, const std::string &url,
 					if (n < 0 && errno == EINTR) continue;
 					if (n <= 0) break;
 					std::string_view chunk(buf.data(), static_cast<std::size_t>(n));
-					if (unpack) {
-						if ((unpack_error = unpack->feed(chunk, unpacked))) break;
-						received += n;
-					} else if ((copy_error = write_all(dst, chunk))) {
-						break;
-					}
+					if ((unpack_error = unpack->feed(chunk, unpacked))) break;
+					received += n;
 					if (expected) hasher.update(chunk);
 				}
 				::close(child.pipe);
@@ -783,21 +825,25 @@ Error curl_transfer(const std::shared_ptr<Context> &ctx, const std::string &url,
 		if (unpack_error) return continues ? unpack_error : Error::of("download resume response does not match partial image");
 		bool exited = started && WIFEXITED(status);
 		int exit_code = exited ? WEXITSTATUS(status) : -1;
-		bool success = started && exited && exit_code == 0 && !copy_error;
+		bool success = started && exited && exit_code == 0;
 		if (success) {
 			if (offset == 0 && meta.status != 200) return Error::of("download response status " + std::to_string(meta.status));
 			if (!continues) return Error::of("download resume response does not match partial image");
 			if (!stat_ok) return Error{go::errno_text(stat_errno), stat_errno, {}};
 			if (offset > 0 && (unpack ? received.load() : st.st_size) != resume->total) return Error::of("incomplete resumed image");
-			if (expected && hasher.digest() != *expected) return Error::of(err_sha_mismatch, "sha256");
+			if (expected) {
+				std::string got;
+				if (!follower) got = hasher.digest();
+				else if (auto e = follower->digest([&] { return ctx->canceled(); }, got)) return e;
+				if (got != *expected) return Error::of(err_sha_mismatch, "sha256");
+			}
 			return unpack ? unpack->finish(unpacked) : Error{};
 		}
 		std::string why;
 		if (!started) why = "fork/exec " + image_curl_path + ": " + go::errno_text(ENOENT);
-		else if (!exited || exit_code != 0) why = go::exit_text(exit_code, exited ? 0 : WTERMSIG(status));
-		else why = "write: " + copy_error.text;
+		else why = go::exit_text(exit_code, exited ? 0 : WTERMSIG(status));
 		Error failed = Error::of("image transfer failed: " + why);
-		if (!started || !(exited && exit_code != 0) || !stat_ok) return failed;
+		if (!started || !exited || !stat_ok) return failed;
 		if (exit_code == 63) return Error::of(err_image_space, "space");
 		std::int64_t size = unpack ? received.load() : st.st_size;
 		// A server may offer only AES: a negotiation failure before any body byte is retried with OpenSSL's
@@ -935,6 +981,14 @@ public:
 		fail("file is required");
 	}
 
+	// POST /api/download/image/cancel, any thread. While the card is behind, the request is held and HTTP/1 does not
+	// show that its client went away.
+	void cancel()
+	{
+		canceled_ = true;
+		loop::post([self = shared_from_this()] { self->aborted(); });
+	}
+
 	void aborted() override
 	{
 		canceled_ = true;
@@ -943,12 +997,11 @@ public:
 		stop_ticker();
 		if (writer_) writer_->abort();
 		auto self = shared_from_this();
-		loop::blocking([self] {
-			self->writer_.reset();
-			if (!self->temp_.empty()) ::unlink(self->temp_.c_str());
-			finish_download(self->done_, "idle");
-		});
+		loop::blocking([self] { self->answer("idle", Error::of("upload canceled")); });
 	}
+
+	// All of the body is here, but the image is not published yet.
+	void left() override { aborted(); }
 
 private:
 	void feed(std::string_view chunk)
@@ -1064,7 +1117,7 @@ private:
 				if (auto e = validate_uploaded_image(self->temp_, self->filename_)) return self->answer("failed", e);
 				// Cancelled (also while waiting for the image lock): nothing is published.
 				if (auto e = install([self] { return self->canceled_.load(); }, self->temp_, self->filename_)) {
-					if (self->canceled_) return self->answer("idle", Error{});
+					if (self->canceled_) return self->answer("idle", Error::of("upload canceled"));
 					return self->answer("failed", e);
 				}
 				self->answer("idle", Error{}, true);
@@ -1089,7 +1142,6 @@ private:
 		writer_.reset();
 		if (!temp_.empty()) ::unlink(temp_.c_str());
 		finish_download(done_, canceled_ ? "idle" : status);
-		if (canceled_) return;
 		http::Response out;
 		out.headers = headers_;
 		if (ok) api::send(out, 0, "success", status_json("idle", "", ""));
@@ -1140,7 +1192,8 @@ std::shared_ptr<ImageUpload> begin_image_upload(http::Request &req, http::Respon
 		return nullptr;
 	}
 	Error err;
-	auto done = begin_download("", nullptr, err);
+	auto ctx = Context::make();
+	auto done = begin_download("", ctx, err, req.header("X-Upload-ID"));
 	if (!done) {
 		api::err(res, -1, err.text);
 		return nullptr;
@@ -1166,6 +1219,9 @@ std::shared_ptr<ImageUpload> begin_image_upload(http::Request &req, http::Respon
 		log::error("invalid multipart data");
 		return refuse("invalid multipart data");
 	}
+	ctx->on_cancel([weak = std::weak_ptr(upload)] {
+		if (auto self = weak.lock()) self->cancel();
+	});
 	return upload;
 }
 
@@ -1588,6 +1644,8 @@ void download_torrent_image(const std::shared_ptr<Context> &ctx, const std::shar
 	for (std::size_t i = 0; !err && i < complete.size(); i++)
 		err = validate_uploaded_image(complete[i].second, complete[i].first);
 	for (std::size_t i = 0; !err && i < complete.size(); i++) {
+		// The helper does not sync: the bytes are on the card before the rename publishes the name.
+		if ((err = sync_file(complete[i].second))) break;
 		err = install([ctx] { return ctx->canceled(); }, complete[i].second, complete[i].first);
 		if (err && ctx->canceled()) err = Error::of("context canceled", "canceled");
 		else if (err) err = Error::of("install downloaded image " + complete[i].first + " failed: " + err.text, err.tag);
@@ -1900,12 +1958,16 @@ void add_download_routes(http::Router &router)
 		s.choice_made->fire();
 		api::ok(res);
 	}, admin));
+	// Without X-Upload-ID: the running transfer. With it: that upload only, since a late request must not stop the
+	// transfer that came after it.
 	router.add("POST", "/api/download/image/cancel", auth::guarded([](http::Request &req, http::Response &res) {
+		const std::string upload_id = req.header("X-Upload-ID");
 		std::shared_ptr<Context> cancel;
 		std::shared_ptr<Event> done;
 		{
 			auto &s = downloads();
 			std::lock_guard lock(s.mu);
+			if (!upload_id.empty() && upload_id != s.upload_id) return api::ok(res);
 			cancel = s.cancel;
 			done = s.done;
 		}

@@ -6,10 +6,12 @@
 
 #include "check.hpp"
 
+#include "auth/api_tokens.hpp"
 #include "auth/brute_force.hpp"
 #include "auth/jwt.hpp"
 #include "auth/password.hpp"
 #include "auth/session.hpp"
+#include "auth/sign_ins.hpp"
 #include "auth/store.hpp"
 #include "auth/totp.hpp"
 #include "common/log.hpp"
@@ -64,9 +66,9 @@ void jwt_tests()
 		return "{\"username\":\"" + user + "\",\"tokenVersion\":" + std::to_string(version) + ",\"sub\":\"" + sub +
 		       "\",\"exp\":" + std::to_string(std::time(nullptr) + exp) + extra + "}";
 	};
-	auto jwt = auth::generate("admin", 7);
+	auto jwt = auth::generate("admin", 7, 3);
 	auto own = jwt ? auth::parse(*jwt) : std::nullopt;
-	CHECK(own && own->username == "admin" && own->token_version == 7);
+	CHECK(own && own->username == "admin" && own->token_version == 7 && own->generation == 3);
 	CHECK(auth::parse(token(hs256, claims("admin", "admin", 1, 3600))), "control: a well-formed token");
 	struct Case {
 		const char *name;
@@ -153,6 +155,13 @@ void store_tests(const std::string &dir)
 	CHECK(s.create("alice", "correct-horse", "user", e), e);
 	e.clear();
 	CHECK(!s.authenticate("alice", "wrong-password", e) && e.empty(), "a wrong password is a refusal, not an error");
+	auto cpu = [&](const char *name) {
+		std::clock_t begun = std::clock();
+		s.authenticate(name, "wrong-password", e);
+		return std::clock() - begun;
+	};
+	CHECK(cpu("nobody") > cpu("alice") / 4, "an unknown name is refused as slowly as a wrong password");
+	e.clear();
 	auto alice = s.get("alice", e);
 	CHECK(alice && s.validate_token("alice", alice->token_version, e));
 	CHECK(s.set_password("alice", "new-password", {}, {}, e), e);
@@ -230,6 +239,15 @@ void lockout_tests()
 	// An IPv6 client is its /64.
 	CHECK(auth::login_key("2001:db8:1:2::5") == "2001:db8:1:2::/64" && auth::login_key("2001:db8:1:2:ffff::1") == "2001:db8:1:2::/64");
 	CHECK(auth::login_key("192.0.2.1") == "192.0.2.1" && auth::login_key("::ffff:192.0.2.1") == "::ffff:192.0.2.1");
+	// Wrong app codes count for the account, from wherever they come.
+	for (int i = 0; i < 9; i++) auth::record_wrong_app_code("admin");
+	CHECK(!auth::too_many_wrong_app_codes("admin"));
+	auth::record_wrong_app_code("admin");
+	CHECK(auth::too_many_wrong_app_codes("admin") && !auth::too_many_wrong_app_codes("ann"));
+	// Where a second factor was given stays known, for the last 16 clients.
+	for (int i = 0; i < 17; i++) auth::note_second_factor("admin", std::to_string(i));
+	CHECK(!auth::gave_second_factor("admin", "0") && auth::gave_second_factor("admin", "1") && !auth::gave_second_factor("ann", "1"));
+	CHECK(auth::totp::app_code(" 123 456") && !auth::totp::app_code("abcd-efgh-2345"));
 	// A table full of active lockouts refuses new clients and keeps every lockout (unlocked records are evicted).
 	for (int i = 0; i < 3000; i++) fail("locked-" + std::to_string(i), "", 5);
 	auto refused = auth::check_login_attempt("192.0.2.200");
@@ -391,6 +409,117 @@ void origin_tests()
 	sec.trusted_proxies.clear(), sec.allowed_origins.clear();
 }
 
+
+void sign_in_tests(const std::string &dir)
+{
+	const std::string path = dir + "/sign-ins.json";
+	const std::int64_t now = 1'800'000'000;
+	auto agent = [] { return std::string("Firefox/1\n\xff"); };
+	auth::Token first{"admin", 7, "a1", now - 10, now + 1000}, second{"admin", 7, "b2", now - 5, now + 2000},
+	    other{"ann", 3, "c3", now - 5, now + 2000};
+	{
+		auth::SignIns s(path);
+		CHECK(s.used(first, "192.0.2.1", agent, now) && s.used(second, "192.0.2.2", agent, now + 1), "new sign-ins");
+		CHECK(s.used(other, "192.0.2.3", agent, now + 2) && !s.used(other, "192.0.2.3", agent, now + 3), "a used one is not new");
+		CHECK(s.used(first, "192.0.2.9", agent, now + 4), "another address");
+		CHECK(!s.used(auth::Token{"admin", 7, "", now, now + 1000}, "192.0.2.1", agent, now), "a token without an id");
+		auto all = s.list();
+		CHECK(all.size() == 3 && all[0].id == "a1" && all[0].address == "192.0.2.9" && all[0].seen == now + 4, "latest used first");
+		CHECK(all[0].user_agent == "Firefox/1??", "the client's header as text");
+		CHECK(!s.ended(second) && s.end({"b2", "unknown"}, now + 5) && s.ended(second) && !s.ended(first), "ending one");
+		CHECK(!s.get("b2") && s.get("c3"), "an ended one is not listed");
+		struct stat st{};
+		CHECK(::stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, "file mode");
+	}
+	{
+		auth::SignIns s(path);
+		CHECK(s.ended(second) && s.list().size() == 2, "an ended sign-in stays ended after a restart");
+		CHECK(s.forget_user("ann") && !s.forget_user("ann") && s.list().size() == 1, "revoked account");
+		CHECK(s.save(now + 1500) && s.list().empty() && s.ended(second), "expired ones leave the list");
+		CHECK(s.save(now + 2500) && !s.ended(second), "an ended token is forgotten once it has expired");
+		for (size_t i = 0; i < auth::max_sign_ins + 5; ++i)
+			s.used(auth::Token{"admin", 7, "n" + std::to_string(i), now, now + 9000}, "192.0.2.1", agent, now + 3000 + static_cast<long>(i));
+		CHECK(s.list().size() == auth::max_sign_ins && !s.get("n4") && s.get("n5"), "the longest unused leave a full list");
+	}
+	// All others: the list holds 128 of 200 sign-ins, and one from before the list has not been used since.
+	std::filesystem::remove(path);
+	auto numbered = [now](int i, std::uint64_t generation = 0) {
+		return auth::Token{"admin", 7, "m" + std::to_string(i), now, now + 9000, generation};
+	};
+	const auth::Token kept = numbered(0), before{"admin", 7, "old", now - 900, now + 9000}, no_id{"admin", 7, "", now, now + 9000};
+	{
+		auth::SignIns s(path);
+		CHECK(s.generation("admin", 7) == 0 && !s.ended(before) && !s.ended(no_id), "nothing ended yet");
+		for (int i = 0; i < 200; ++i) s.used(numbered(i), "192.0.2.1", agent, now + i);
+		s.used(other, "192.0.2.3", agent, now + 300);
+		CHECK(!s.get("m0") && s.list().size() == auth::max_sign_ins, "the list is full, the oldest have left it");
+		s.used(kept, "192.0.2.1", agent, now + 400);
+		CHECK(s.end_others(kept, now + 401) && s.generation("admin", 7) == 1, "ending all others");
+	}
+	{
+		auth::SignIns s(path);
+		int valid = 0;
+		for (int i = 0; i < 200; ++i) valid += !s.ended(numbered(i));
+		CHECK(valid == 1 && !s.ended(kept), "after a restart only the kept one is valid, listed or not");
+		CHECK(s.ended(before) && s.ended(no_id), "one from before the list, and one without an id");
+		CHECK(!s.ended(other) && s.list().size() == 2, "another account is not touched");
+		auth::Token fresh = numbered(500, s.generation("admin", 7));
+		CHECK(!s.ended(fresh) && !s.ended(auth::Token{"admin", 8, "v8", now, now + 9000}), "new sign-ins are valid");
+		CHECK(s.end_others(fresh, now + 500) && s.ended(kept) && !s.ended(fresh), "again, from a newer one");
+		CHECK(s.ended(numbered(501, 1)) && !s.ended(numbered(502, s.generation("admin", 7))), "the generation goes on");
+		CHECK(s.forget_user("admin") && s.generation("admin", 7) == 0, "the account's own revocation takes over");
+	}
+	{
+		auth::SignIns s(path);
+		int writes = 0;
+		for (int i = 0; i < 7200; i += 5)
+			if (s.used(kept, i % 2 ? "192.0.2.1" : "2001:db8::1", agent, now + i)) writes++, s.save_later(now + i);
+		CHECK(writes == 2 && auth::SignIns(path).get("m0"), "two addresses in turn are written hourly");
+	}
+	std::ofstream(path) << "{broken";
+	CHECK(auth::SignIns(path).list().empty(), "a damaged file");
+}
+
+void api_token_tests(const std::string &dir)
+{
+	const std::string path = dir + "/api-tokens.json";
+	const std::int64_t now = 1'800'000'000;
+	std::string error, text, id;
+	{
+		auth::ApiTokens t(path);
+		text = t.create("admin", "panel", "viewer", 30, now, error).value_or("");
+		CHECK(text.size() == 47 && text.starts_with("nkt_"), "a token");
+		CHECK(!t.create("admin", "panel", "viewer", 0, now, error), "the same name twice");
+		CHECK(t.create("ann", "panel", "user", 0, now, error).has_value(), "the same name of another account");
+		CHECK(!t.create("admin", "", "viewer", 0, now, error) && !t.create("admin", "a\nb", "viewer", 0, now, error) &&
+		      !t.create("admin", "x", "root", 0, now, error) && !t.create("admin", "x", "user", 4000, now, error), "refused");
+		auto found = t.find(text, now);
+		CHECK(found && found->name == "panel" && found->role == "viewer" && found->expires == now + 30 * 86400, "found by its text");
+		id = found ? found->id : "";
+		std::string other = text;
+		other.back() = other.back() == 'A' ? 'B' : 'A';
+		CHECK(!t.find(other, now) && !t.find(text.substr(0, 46), now) && !t.find("", now) && !t.find(found->hash, now), "another text");
+		CHECK(!t.find(text, now + 30 * 86400) && !t.get(id, now + 30 * 86400), "past its last day");
+		CHECK(t.used(id, "192.0.2.1", now + 5) && !t.used(id, "192.0.2.1", now + 10) && t.used(id, "192.0.2.1", now + 3700), "the use is written hourly");
+		CHECK(!t.used(id, "192.0.2.2", now + 3705) && t.get(id, now)->address == "192.0.2.2", "another address waits for it");
+		struct stat st{};
+		CHECK(::stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, "file mode");
+		std::ifstream in(path);
+		std::string file((std::istreambuf_iterator<char>(in)), {});
+		CHECK(file.find(text) == std::string::npos && file.find(text.substr(4)) == std::string::npos, "the file has no token");
+	}
+	{
+		auth::ApiTokens t(path);
+		CHECK(t.find(text, now).has_value() && t.list().size() == 2, "after a restart");
+		CHECK(t.rename_user("admin", "root") && t.find(text, now)->username == "root", "a renamed account");
+		CHECK(t.remove_user("ann") && t.list().size() == 1, "a deleted account");
+		CHECK(!t.remove("nope", error) && t.remove(id, error) && !t.find(text, now), "deleted");
+	}
+	CHECK(auth::ApiTokens(path).list().empty(), "and after a restart");
+	CHECK(auth::lower_role("admin", "user") == "user" && auth::lower_role("viewer", "admin") == "viewer" && auth::lower_role("admin", "admin") == "admin" &&
+	      auth::lower_role("admin", "x") == "viewer", "the lower role");
+}
+
 } // namespace
 
 int main()
@@ -405,6 +534,8 @@ int main()
 	role_tests();
 	lockout_tests();
 	request_tests();
+	sign_in_tests(dir);
+	api_token_tests(dir);
 	origin_tests();
 	std::filesystem::remove_all(dir);
 	return finish("auth");

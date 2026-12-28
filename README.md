@@ -7,7 +7,7 @@
 **Browser KVM, Internet over USB, remote access and a full Alpine system on NanoKVM hardware.**
 
 [![Latest NanoKVM OS](https://img.shields.io/github/v/release/dormancygrace/NanoKVM-OS?filter=v*&label=NanoKVM%20OS&color=blue)](https://github.com/dormancygrace/NanoKVM-OS/releases/latest)
-[![NanoKVM Pro Desk Beta 3](https://img.shields.io/badge/NanoKVM%20Pro%20Desk-Beta%203-yellow)](https://github.com/dormancygrace/NanoKVM-OS/releases/tag/v5.4.0)
+[![NanoKVM Pro stable](https://img.shields.io/badge/NanoKVM%20Pro-Stable-green)](https://github.com/dormancygrace/NanoKVM-OS/releases/tag/v6.0.0)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa)](https://github.com/sponsors/dormancygrace)
 
@@ -22,19 +22,19 @@ Switch between four virtual computers and explore the settings right in your bro
 </div>
 
 > [!IMPORTANT]
-> ### 🚀 NanoKVM Pro Desk · Beta 3
+> ### 🚀 NanoKVM Pro is stable in 6.0.0
 >
-> Beta 3 adds HDMI audio in the browser, OCR on the NPU, USB host mode and separate LCD wake controls for touch and the rotary knob.
+> [Migrate from the factory OS on eMMC](soc/ax630c/migration.md). The new [Pro SD image](soc/ax630c/sd-card.md) **has not been tested on physical hardware**.
 >
-> The [Pro Desk Beta 3 installer](https://github.com/dormancygrace/NanoKVM-OS/releases/tag/v5.4.0) puts NanoKVM OS in **slot B** and keeps the factory system in **slot A**. I tested it on one AX630C board with an LT6911UXC receiver.
+> **Both standard migration packages erase all files in `/data`.** Back up your files first. On Lite, Cube and PCIe, the [SSH wizard](docs/STOCK-INSTALL.md#manual-migration) can keep an existing data partition.
 >
-> Special thanks to [@WiesiDeluxe](https://github.com/WiesiDeluxe) and [@vlw](https://github.com/vlw) for making this possible. 💚
+> Special thanks to [@WiesiDeluxe](https://github.com/WiesiDeluxe), [@KWottrich](https://github.com/KWottrich) and [@vlw](https://github.com/vlw) for making this possible. 💚
 >
-> 🚧 [Development progress](PRO_STATUS.md) · [Join the discussion](https://github.com/dormancygrace/NanoKVM-OS/discussions/1336) · [Support development](https://github.com/sponsors/dormancygrace)
+> 🔎 [Pro hardware support](PRO_STATUS.md) · [Join the discussion](https://github.com/dormancygrace/NanoKVM-OS/discussions/1336) · [Support development](https://github.com/sponsors/dormancygrace)
 
 ## ✨ What is NanoKVM OS?
 
-NanoKVM OS is independent community firmware for the **NanoKVM Cube, Lite and PCIe**, with beta support for **Pro Desk**. Open a browser on your laptop or phone to enter the BIOS, boot an installer or recover a computer that has lost its network connection. Connect the computer to your NanoKVM over HDMI and USB.
+NanoKVM OS is independent community firmware for **NanoKVM Lite, Cube, PCIe and Pro**. Open a browser on your laptop or phone to enter the BIOS, boot an installer or recover a computer that has lost its network connection. Connect the computer to your NanoKVM over HDMI and USB.
 
 [![Open the NanoKVM OS Live Demo — sign in, switch themes and explore virtual computers](docs/assets/nanokvm-tour.gif)](https://dormancygrace.github.io/NanoKVM-OS/docs/demo/)
 
@@ -43,16 +43,16 @@ NanoKVM OS is independent community firmware for the **NanoKVM Cube, Lite and PC
 
 ## 🚀 Highlights
 
-These features cover Lite, Cube and PCIe. See [Pro Desk support](PRO_STATUS.md) for the features available in Beta 3.
+These features cover Lite, Cube and PCIe. See [Pro Desk support](PRO_STATUS.md) for hardware coverage.
 
 | Feature | What you can do |
 | --- | --- |
 | 🎬&nbsp;[Video](https://dormancygrace.github.io/NanoKVM-OS/docs/VIDEO.html) | Stream H.264 or H.265 over Direct or WebRTC, use MJPEG or record a session. Compatible receivers support up to 4K, ultrawide and portrait modes. |
-| 🖱️&nbsp;[Control](https://dormancygrace.github.io/NanoKVM-OS/docs/OVERVIEW.html) | Use the browser keyboard and mouse, touch controls or RustDesk. Switch between four computers with the [XH-HK4401](docs/XH-HK4401.md) and send keyboard and mouse input over UART with a [CH9329](docs/CH9329.md). |
+| 🖱️&nbsp;[Control](https://dormancygrace.github.io/NanoKVM-OS/docs/OVERVIEW.html) | Use the browser keyboard and mouse, touch controls, RustDesk or a [VNC viewer](docs/VNC.md). Switch between computers with a [KVM switch](docs/KVM-SWITCHES.md) and send keyboard and mouse input over UART with a [CH9329](docs/CH9329.md). |
 | 🔌&nbsp;[USB](https://dormancygrace.github.io/NanoKVM-OS/docs/USB-COMPOSITION.html) | In **Gadget mode**, share [Internet access](https://dormancygrace.github.io/NanoKVM-OS/docs/USB-INTERNET-SHARING.html), play USB audio or open a [serial console](https://dormancygrace.github.io/NanoKVM-OS/docs/USB-SERIAL.html) over the same cable. Switch to **Host mode** to connect a USB camera or UPS. |
 | 💿&nbsp;[Media](https://dormancygrace.github.io/NanoKVM-OS/docs/STORAGE-TRANSFER-SAFETY.html) | Mount an ISO from your computer, a URL or SMB. Download images via BitTorrent or [boot over the network](https://dormancygrace.github.io/NanoKVM-OS/docs/NETBOOT.html). |
 | 🌐&nbsp;[VPN](https://dormancygrace.github.io/NanoKVM-OS/docs/VPN.html) | Connect through WireGuard, OpenVPN, Tailscale, NetBird or ZeroTier. |
-| 🔐&nbsp;Access | Use [two-factor authentication](docs/TWO-FACTOR.md), manage SSH keys and restrict IPv4 and IPv6 traffic with the [firewall](docs/FIREWALL.md). |
+| 🔐&nbsp;Access | Use [two-factor authentication](docs/TWO-FACTOR.md), sign in through [LDAP or OpenID Connect](docs/EXTERNAL-SIGN-IN.md), manage SSH keys and restrict IPv4 and IPv6 traffic with the [firewall](docs/FIREWALL.md). |
 | 🖥️&nbsp;[BMC](https://dormancygrace.github.io/NanoKVM-OS/docs/BMC.html) | Control power and open the serial console via Redfish or IPMI, monitor temperatures and fan speeds with [Host Sensors](https://dormancygrace.github.io/NanoKVM-OS/docs/HOST-SENSORS.html) and set up [LLDP, SNMP or UPS monitoring](https://dormancygrace.github.io/NanoKVM-OS/docs/NETWORK-SERVICES.html). |
 | 🧠&nbsp;[AI](https://dormancygrace.github.io/NanoKVM-OS/docs/ACCELERATORS.html) | Control the computer with the optional **ZeroClaw** assistant or connect your AI client to the full-featured [MCP server](https://dormancygrace.github.io/NanoKVM-OS/docs/MCP.html). The TPU handles text recognition and crash screen detection. |
 | 🐧&nbsp;[Alpine](https://dormancygrace.github.io/NanoKVM-OS/docs/SOFTWARE-PACKAGE-UPDATES.html) | Install APK packages, run OpenRC services and update components on a writable F2FS system. Apply signed updates online or [upload an offline archive](docs/UPDATES.md). |
@@ -109,14 +109,14 @@ Start with a KVM, network, serial console, headless server, RustDesk or keyboard
 
 ## 🔌 Compatible devices
 
-The stable SD image detects Cube, Lite and PCIe (SG2002) automatically. Pro Desk (AX630C) uses a separate installer.
+The stable SD image detects Cube, Lite and PCIe (SG2002) automatically. Pro Desk (AX630C) has its own eMMC installer and SD image.
 
 | Device | HDMI receiver | ATX / Display | Notes |
 | --- | --- | --- | --- |
 | ✅ **NanoKVM Cube** | LT6911C, LT6911UXC or LT6911D | ATX and OLED | Alpha and serial-production board profiles. Thanks to [@gxcreator](https://github.com/dormancygrace/NanoKVM-OS/issues/2#issuecomment-5694454091) |
 | ✅ **NanoKVM Lite** | LT6911C, LT6911UXC or LT6911D | No ATX. An added OLED is detected | Base profile. Thanks to [@Korenchkin](https://github.com/dormancygrace/NanoKVM-OS/issues/215) |
 | ✅ **NanoKVM PCIe** | LT6911UXC or LT6911D. An LT6911C keeps its stock EDID | ATX and OLED | Board profile and receiver detection. Thanks to [@rockymtngeek](https://github.com/dormancygrace/NanoKVM-OS/issues/8#issuecomment-5825067894) |
-| 🟡 **NanoKVM Pro Desk** | LT6911UXC tested | ATX pending · LCD status screen | [Beta 3 installer](https://github.com/dormancygrace/NanoKVM-OS/releases/tag/v5.4.0) · [Hardware progress](PRO_STATUS.md) |
+| ✅ **NanoKVM Pro Desk** | LT6911UXC tested | ATX pending · LCD status screen | [Stable release](https://github.com/dormancygrace/NanoKVM-OS/releases/tag/v6.0.0) · [Hardware progress](PRO_STATUS.md) |
 
 **Do not use the [SG2002 image](soc/sg2002/boards/README.md) on NanoKVM Pro or NanoKVM USB.**
 
@@ -127,9 +127,12 @@ The stable SD image detects Cube, Lite and PCIe (SG2002) automatically. Pro Desk
 
 | Starting point | Next step |
 | --- | --- |
-| 🟡 Pro Desk on factory firmware | Use [`5.4.0-pro-beta.3.tar` and the slot B guide](soc/ax630c/slot-b.md#before-installation) over SSH. First install only. Existing betas cannot upgrade in place. |
-| Cube, Lite or PCIe on stock firmware | Follow the [migration guide](https://dormancygrace.github.io/NanoKVM-OS/docs/STOCK-INSTALL.html) to install NanoKVM OS on the same card using the stock updater. |
-| Fresh SD card | [Download the latest SD image](https://dormancygrace.github.io/NanoKVM-OS/latest-image/), verify the checksum and [flash the card](https://dormancygrace.github.io/NanoKVM-OS/docs/INSTALL.html) (1 GB minimum). Flashing erases the card. |
+| Pro on factory firmware | [Replace the factory system](soc/ax630c/migration.md). Full migration erases `/data`. |
+| Pro on Beta 3 or earlier | [Return to slot A](soc/ax630c/slot-b.md#return-to-slot-a) before reinstalling. No in-place update from these betas. |
+| Pro on a fresh SD card | [Pro SD image and instructions](soc/ax630c/sd-card.md). **Untested on hardware.** |
+| Pro on 6.0.0 or later | [Update from Settings](soc/ax630c/update.md). |
+| Cube, Lite or PCIe on stock firmware | Follow the [migration guide](https://dormancygrace.github.io/NanoKVM-OS/docs/STOCK-INSTALL.html) to install NanoKVM OS on the same card using the stock updater. ⚠️ **This erases all files in `/data`.** Copy them off first, or keep them with the [manual migration](https://dormancygrace.github.io/NanoKVM-OS/docs/STOCK-INSTALL.html#manual-migration) over SSH. |
+| Fresh SD card for Cube, Lite or PCIe | [Download the latest SD image](https://dormancygrace.github.io/NanoKVM-OS/latest-image/), verify the checksum and [flash the card](https://dormancygrace.github.io/NanoKVM-OS/docs/INSTALL.html) (1 GB minimum). Flashing erases the card. |
 | NanoKVM OS on Lite, Cube or PCIe | Open **Settings → System → Updates** and follow the [update guide](https://dormancygrace.github.io/NanoKVM-OS/docs/UPDATES.html). |
 
 **Moving from 4.x to 5.x?** Update to **4.3.2** first, then switch from **Legacy** to **Stable**. Returning to 4.x requires reflashing the card.
@@ -156,6 +159,7 @@ The total counts one-time GitHub Sponsors contributions since this fundraiser op
 - **[johnwicked2023](https://github.com/johnwicked2023)** donated an XH-HK4401 and a CH9329.
 - **[Lady Galadriel](https://github.com/Lady-Galadriel)** generously supported NanoKVM OS development.
 - **[WiesiDeluxe](https://github.com/WiesiDeluxe)** generously contributed to the NanoKVM Pro Desk fundraiser, helping bring NanoKVM OS to new hardware.
+- **[KWottrich](https://github.com/KWottrich)** generously supported NanoKVM OS development.
 
 **[vlw](https://github.com/vlw) deserves a special thank you.** He took apart his own NanoKVM Pro Desk and worked out where he could solder the UART wires. Finding suitable points was hard enough. The pads were so tiny that soldering to them was a nightmare. He wired the console to a single-board computer and gave me VPN access to both devices, so I could watch the very first lines of boot output from miles away.
 
@@ -164,6 +168,15 @@ He even accepted that I might brick his Pro. Possibly more than once. 😄 His p
 <a id="help-test"></a>
 
 ## 🤝 Join the community
+
+![GitHub star goals for Homebrew and Community Scripts](.github/assets/stars.svg)
+
+If NanoKVM OS helps you, consider giving it a star. We're working towards two submission milestones.
+
+- **225 stars** for submitting the macOS agent to [Homebrew](https://docs.brew.sh/Package-Acceptance-Policy#notability) ourselves.
+- **1,000 stars** for submitting our [Proxmox VE USB serial setup script](https://github.com/dormancygrace/NanoKVM-OS/discussions/994) to [Community Scripts via DevScripts](https://github.com/community-scripts/DevScripts/blob/main/.github/pull_request_template.md). They also require the project to be at least six months old.
+
+**Other ways to help**
 
 - **Test on real hardware.** [Report what works](https://github.com/dormancygrace/NanoKVM-OS/issues/new?template=hardware_compatibility.yml) on your Cube, Lite or PCIe, even if you tried just one feature. [Report bugs](https://github.com/dormancygrace/NanoKVM-OS/issues/new/choose) with steps to reproduce and remove private data from logs.
 - **Share ideas and vote** in [Discussions](https://github.com/dormancygrace/NanoKVM-OS/discussions) or chat on [Discord](https://discord.gg/xzNUTF53E).
@@ -184,7 +197,8 @@ The [platform build](platform/README.md) uses **Buildroot 2026.11**, **U-Boot 20
 | --- | --- |
 | `server-cpp/`, `web/` | The C++ streaming and API server and the React/TypeScript interface |
 | `addons/` | Packages released on their own (RustDesk, computer sensors, OCR and screen models), with their source and packaging |
-| `soc/sg2002/support/` | Native media/board integration and device tools (`kvm_system`, MMF, `nanokvm_update_edid`) |
+| [`parts/`](parts/README.md) | What devices with different chips share: the Wi-Fi driver patches, the board service `kvm_system`, monitor profiles |
+| `soc/sg2002/support/` | Native media integration and the EDID tool (MMF, `nanokvm_update_edid`) |
 | `soc/sg2002/tpu/` | TPU runtime integration and the OCR and screen-crash programs |
 | [`soc/ax630c/`](soc/ax630c/README.md) | NanoKVM Pro (ARM64) development builds, including U-Boot, Linux, Alpine and HDMI capture |
 | `kvmapp/` | Init scripts and the AI agent's instructions |

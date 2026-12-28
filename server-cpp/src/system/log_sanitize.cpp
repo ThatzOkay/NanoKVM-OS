@@ -274,9 +274,7 @@ bool encoded_key_line(std::string_view line)
 	return i == n;
 }
 
-} // namespace
-
-Sanitized sanitize_tail(std::string_view data, bool truncated)
+Sanitized sanitize(std::string_view data, bool truncated, bool &in_pem, std::size_t line_limit)
 {
 	if (truncated) {
 		auto nl = data.find('\n');
@@ -297,19 +295,21 @@ Sanitized sanitize_tail(std::string_view data, bool truncated)
 		if (nl == std::string::npos) break;
 		start = nl + 1;
 	}
-	bool in_pem = false;
 	for (auto &line : lines) {
 		std::string_view marker = line.find("-----") != std::string::npos ? pem_marker(line) : std::string_view{};
 		bool hidden = in_pem || !marker.empty() || sensitive_line(line) || encoded_key_line(line);
-		if (marker.find("BEGIN") != std::string_view::npos) in_pem = true;
-		if (marker.find("END") != std::string_view::npos) in_pem = false;
+		// An entry of the server's log is one line, and can carry a whole block.
+		for (std::string_view rest = line; !marker.empty(); marker = pem_marker(rest)) {
+			in_pem = marker.find("BEGIN") != std::string_view::npos;
+			rest = rest.substr(static_cast<std::size_t>(marker.data() - rest.data()) + marker.size());
+		}
 		bool too_long = line.size() > 4096;
 		if (too_long) truncated = true;
 		if (hidden) line = redacted_line;
 		else if (too_long) line = long_line;
 	}
-	if (lines.size() > max_lines) {
-		lines.erase(lines.begin(), lines.end() - static_cast<long>(max_lines));
+	if (lines.size() > line_limit) {
+		lines.erase(lines.begin(), lines.end() - static_cast<long>(line_limit));
 		truncated = true;
 	}
 	// Redaction may lengthen short entries: the byte bound applies again.
@@ -327,6 +327,19 @@ Sanitized sanitize_tail(std::string_view data, bool truncated)
 	out.lines = static_cast<int>(lines.size() - start);
 	out.truncated = truncated;
 	return out;
+}
+
+} // namespace
+
+Sanitized sanitize_tail(std::string_view data, bool truncated)
+{
+	bool in_pem = false;
+	return sanitize(data, truncated, in_pem, max_lines);
+}
+
+Sanitized sanitize_batch(std::string_view data, bool &in_pem)
+{
+	return sanitize(data, false, in_pem, std::string_view::npos);
 }
 
 } // namespace nkos::system::logs

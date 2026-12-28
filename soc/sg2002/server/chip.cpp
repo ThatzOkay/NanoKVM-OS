@@ -15,8 +15,8 @@ namespace nkos::soc {
 // The boot profile (rootfs/compat/hardware); hw alone, which calls a Lite beta, on systems from before it.
 std::string board_id()
 {
-	auto profile = fs::read_file("/etc/kvm/board-profile");
-	return text::trim_space(profile ? *profile : fs::read_file("/etc/kvm/hw").value_or(""));
+	auto profile = fs::read_file("/var/lib/nanokvm/device/board-profile");
+	return text::trim_space(profile ? *profile : fs::read_file("/var/lib/nanokvm/device/hw").value_or(""));
 }
 
 bool standard_root(const std::string &source, const std::string &type)
@@ -38,6 +38,21 @@ std::optional<video::VideoPool> video_pool()
 	return video::VideoPool{.mib = static_cast<int>(size >> 20), .reusable = reusable};
 }
 
-std::string hdmi_receiver() { return identity_value("/etc/kvm/hdmi_version", {"c", "ux", "d", "ue"}); }
+std::string hdmi_receiver() { return identity_value("/var/lib/nanokvm/device/hdmi_version", {"c", "ux", "d", "ue"}); }
+
+// RTC_ST_ON_REASON.
+std::string boot_reason()
+{
+	std::ifstream in("/sys/bus/nvmem/devices/cv1800-rtc-reason/nvmem", std::ios::binary);
+	unsigned char raw[4];
+	if (!in.read(reinterpret_cast<char *>(raw), 4)) return "";
+	std::uint32_t value = raw[0] | raw[1] << 8 | raw[2] << 16 | static_cast<std::uint32_t>(raw[3]) << 24;
+	std::uint32_t inputs = value >> 16;
+	if ((value & 0xf) == 0) return "power";
+	if (inputs & 0x800) return "watchdog";
+	if (inputs & 0x200) return "overheat";
+	if (inputs & 0x500) return "restart";
+	return "";
+}
 
 } // namespace nkos::soc

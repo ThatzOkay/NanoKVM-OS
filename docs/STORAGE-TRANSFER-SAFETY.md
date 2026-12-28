@@ -46,15 +46,23 @@ card. The first bytes of the file tell which of the three formats it is.
 
 - The 128 MiB reserve and the available space bound the unpacked size, whatever
   the file announces. The format check above runs on the unpacked image.
-- The decoder may take half of the memory available when it starts. An .xz or
-  .zst that asks for a larger window is refused before the memory is allocated,
-  with the size it needs. `xz -6` needs 9 MiB and `zstd -19` 8 MiB.
+- The decoder may take half of the memory available when it starts, or up to
+  66 MiB as long as 32 MiB remain available. The second rule admits what
+  `xz -9` makes: it needs 65 MiB, as do the official Raspberry Pi OS images. For
+  such an .xz (a window of more than 34 and up to 66 MiB) the video recorder
+  gives up its oldest part when that is enough, unless the recording is kept.
+  An .xz or .zst that asks for a larger window is refused before the memory is
+  allocated. `xz -6` needs 9 MiB and `zstd -19` 8 MiB.
 - A SHA-256 is that of the packed file, as projects publish it.
 - A file that ends early or is damaged is refused. Data after the last gzip
   member is ignored, as gzip does (OpenWrt appends a signature there).
 - A lost connection continues the download with a range request. A restart of
   the server does not continue it, since the decoder's state is gone.
 - The decoder runs at nice 10 on the transfer's own thread.
+- Cancel ends the unpacking at once. An upload can be cancelled until its answer,
+  also when the browser has sent all of it. A closed page does the same as soon as
+  the server sees its connection closed. The page names each upload, so a cancel
+  that arrives late does not stop the transfer that came after it.
 
 bzip2 and archives (.zip, .7z, .tar) are not unpacked.
 
@@ -65,7 +73,9 @@ children, removing regular files with the exact reserved numeric names
 .nanokvm-upload-N and .nanokvm-download-N. It skips symbolic links,
 directories, unrelated similarly named files and a partial download referenced
 by valid resume metadata and with a valid partial size. Cleanup completes
-before new transfers or automatic resumption start.
+before new transfers or automatic resumption start. In .nanokvm of the data
+directory it removes .user-disk-N, what an interrupted creation of the USB file
+disk left.
 
 A crash can leave a checkpoint for automatic ETag/Range-validated resumption;
 a completed failed or cancelled attempt cleans up its temporary file.
@@ -248,7 +258,7 @@ vectors and payload) are signed by the synchronous CPU provider; longer ones use
 the highest-priority provider, normally `nanokvm-cmac-aes`, with software
 available when hardware AES is disabled.
 
-For SMB 3.1.1 encryption the client offers AES-128-CCM alone (module parameter
+For SMB 3.1.1 encryption the SG2002 offers AES-128-CCM alone (module parameter
 `ccm_only`), because a server would otherwise pick GCM by its own preference,
 and the engine runs all of CCM while GCM leaves GHASH to the CPU. A server with
 CCM disabled takes none of the offered
@@ -256,6 +266,11 @@ ciphers, and a share that requires encryption then refuses the mount with the
 status of a wrong password; the kernel records the refused offer in
 `ccm_refused`, and only then does the reader mount once more with the upstream
 offer (GCM first). A wrong password is not tried twice.
+
+The Pro (`smb_ccm` in `soc/ax630c/server/chip.hpp`) makes the upstream offer at
+once. It lists GCM first and lets the server choose between GCM and CCM.
+The Pro's CPU reads an encrypted share at 35 MB/s with AES-128-GCM and at
+23 MB/s with AES-128-CCM.
 
 Keep the ISO unchanged for the whole session. File size and modification time
 are checked before each uncached read with kernel caching disabled

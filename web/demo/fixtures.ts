@@ -3,6 +3,17 @@
 const service = { installed: false, enabled: false, running: false, foreign: false };
 const ports = [{ device: '/dev/ttyS1', present: true, owner: '', hold: '', external: '' }];
 const notice = { enabled: false, state: 'never', updates: [] };
+const trial = {
+  enabled: false,
+  unavailable: 'unsupported',
+  state: 'none',
+  remaining: 0,
+  last: '',
+  lastId: '',
+  bootFilesFailed: false,
+  failedKernel: '',
+  settingsStay: false
+};
 const software = {
   installed: ['nanokvm', 'nanokvm-web', 'nanokvm-release'].map((name) => ({
     name,
@@ -211,10 +222,12 @@ const settings: Record<string, object> = {
   '/api/vm/schedule': { tasks: [], other: [], crond: true },
   '/api/system/recovery': { available: true, status: { state: 'idle' } },
   '/api/os/update/notice': notice,
+  '/api/os/update/trial': trial,
   '/api/os/update': {
     installed: { version: '5.4.0' },
     apk: { state: 'idle', reboot: false, kernel: 'Linux' },
     notice,
+    trial,
     channel: { channel: 'stable', available: false }
   },
   '/api/os/update/software': software,
@@ -285,6 +298,66 @@ const settings: Record<string, object> = {
     running: false,
     error: '',
     streaming: false
+  },
+  '/api/auth/external': {
+    ldap: {
+      enabled: false,
+      server: '',
+      port: 636,
+      security: 'ldaps',
+      ca: '',
+      skipVerify: false,
+      bindDn: '',
+      bindPasswordSet: false,
+      baseDn: '',
+      userFilter: '(uid={username})',
+      groupAttribute: 'memberOf',
+      groupBase: '',
+      groupFilter: '',
+      roles: { admin: [], user: [], viewer: [], otherwise: '' }
+    },
+    oidc: {
+      enabled: false,
+      name: '',
+      issuer: '',
+      clientId: '',
+      clientSecretSet: false,
+      ca: '',
+      scopes: 'openid profile email',
+      usernameClaim: 'preferred_username',
+      groupsClaim: 'groups',
+      roles: { admin: [], user: [], viewer: [], otherwise: '' }
+    },
+    redirectUri: 'https://nanokvm.local/api/auth/oidc/callback'
+  },
+  '/api/stream/recorder': {
+    enabled: false,
+    held: false,
+    state: 'off',
+    error: '',
+    capacity: 67108864,
+    limit: 0,
+    used: 0,
+    bytes: 0,
+    clips: [],
+    save_crashes: false,
+    can_detect: false,
+    saving: false,
+    save_error: '',
+    saved: []
+  },
+  '/api/vnc': {
+    enabled: false,
+    port: 5900,
+    username: 'vnc',
+    password: '',
+    layout: 'en',
+    layouts: ['en'],
+    running: false,
+    error: '',
+    problem: '',
+    problemAddress: '',
+    viewers: []
   },
   '/api/camera': { present: false, enabled: false, devices: [] },
   '/api/extensions/acme/status': service,

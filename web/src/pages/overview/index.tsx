@@ -24,16 +24,23 @@ import {
 
 import { atxLedsFromStatus } from '@/lib/atx.ts';
 import { adoptLiveCapture } from '@/lib/capture-control.ts';
+import { openConsoleWindow, rememberConsoleWindowSize } from '@/lib/console-window.ts';
 import { subscribeLiveStatus } from '@/lib/live-status.ts';
 import { atxEnabledAtom, atxLedsAtom, atxLocalChange } from '@/jotai/atx.ts';
 import { brandingAtom, brandingFavicon } from '@/jotai/branding';
-import { settingsRequestAtom, webTitleAtom } from '@/jotai/settings.ts';
+import {
+  consoleBarSlotAtom,
+  hostLedStatusVisibleAtom,
+  settingsRequestAtom,
+  webTitleAtom
+} from '@/jotai/settings.ts';
 import { useDeviceTime } from '@/hooks/useDeviceTime.ts';
 import { useMediaQuery } from '@/hooks/useMediaQuery.ts';
 import { useScenarios, type Scenarios } from '@/hooks/useScenarios.ts';
 import { Head } from '@/components/head.tsx';
 import { KvmChannelBadge } from '@/components/kvm-channel-badge.tsx';
 import { ThemeToggle } from '@/components/theme-toggle.tsx';
+import { dismissConfirmations } from '@/components/ui/confirm.ts';
 import { PageLoading } from '@/components/ui/page-loading.tsx';
 import { toggleFullscreen, useFullscreen } from '@/pages/desktop/menu/fullscreen/state.ts';
 import { BrowserImageGuard } from '@/pages/desktop/menu/image/browser-guard.tsx';
@@ -53,6 +60,7 @@ import { ScenarioCards, Suggestions } from './scenarios.tsx';
 import { ScreenButton, ScreenPreview } from './screen-preview.tsx';
 import { SearchField, SearchResults, SettingsHome } from './settings-home.tsx';
 import { Sidebar } from './sidebar.tsx';
+import { UpdateTrialNotification } from './update-trial-notification.tsx';
 
 // The remote screen and the assistant come with their own chunks: the pages
 // around them do not wait for the video player.
@@ -69,9 +77,9 @@ const Terminal = lazy(() =>
 
 type View = 'overview' | 'status' | 'settings' | 'screen' | 'agent' | 'media' | 'terminal';
 
-// Pages at a settings address that are rows of the work, or (About) in the
-// navigation whatever it lists: it stays as it is when one of them opens.
-const workPages = ['files', 'camera', 'system-events', 'about', 'about-licenses'];
+// Pages at a settings address that are rows of the work: the navigation stays
+// as it is when one of them opens.
+const workPages = ['files', 'camera', 'system-events'];
 
 const collapsedKey = 'nano-kvm-navigation-collapsed';
 const readCollapsed = () => {
@@ -160,7 +168,7 @@ const Overview = ({
 // The remote screen and the assistant are pages among the others, in the
 // same place. They take the whole window where it has no navigation beside
 // the page (a narrow one), in a window of their own (?popout=1, opened by
-// the button in the title) and, the screen, in full screen. The elements
+// the button in the title and, the screen, from the overview) and, the screen, in full screen. The elements
 // around the page come and go; the page itself stays mounted through it: a
 // video session is not started again for a change of its frame.
 const Layout = ({ frame, tab }: { frame: SettingsFrame; tab?: string }) => {
@@ -176,6 +184,8 @@ const Layout = ({ frame, tab }: { frame: SettingsFrame; tab?: string }) => {
   const branding = useAtomValue(brandingAtom);
   const webTitle = useAtomValue(webTitleAtom);
   const atx = useAtomValue(atxEnabledAtom) === true;
+  const hostLedPanel = useAtomValue(hostLedStatusVisibleAtom);
+  const setConsoleBarSlot = useSetAtom(consoleBarSlotAtom);
   const [query, setQuery] = useState('');
   const scenarios = useScenarios(admin);
   const scroll = useRef<HTMLElement>(null);
@@ -213,13 +223,17 @@ const Layout = ({ frame, tab }: { frame: SettingsFrame; tab?: string }) => {
   // The page in a window of its own; this one goes back to the overview, so
   // that the device does not serve the same screen twice.
   const popOut = () => {
-    const opened = window.open(
-      `${window.location.pathname}${window.location.search}#${pathname}?popout=1`,
-      `nanokvm${pathname.replace('/', '-')}`,
-      'popup,width=1280,height=800'
-    );
+    const opened =
+      view === 'screen'
+        ? openConsoleWindow()
+        : window.open(
+            `${window.location.pathname}${window.location.search}#${pathname}?popout=1`,
+            `nanokvm${pathname.replace('/', '-')}`,
+            'popup,width=1280,height=800'
+          );
     if (opened) navigate('/overview');
   };
+  useEffect(() => (view === 'screen' ? rememberConsoleWindowSize() : undefined), [view]);
   const locked = frame.locked;
   const way = wayOf(locked);
   // a settings page is open
@@ -385,13 +399,47 @@ const Layout = ({ frame, tab }: { frame: SettingsFrame; tab?: string }) => {
       )}
       <div key="page" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {wide && !alone && (
-          <header className="border-line bg-panel flex h-14 shrink-0 items-center gap-4 border-b px-6">
+          <header className="group/title border-line bg-panel flex h-14 shrink-0 items-center gap-4 border-b px-6">
             {backButton}
-            <h1 className="text-fg-strong m-0 min-w-0 flex-1 truncate text-lg font-semibold">
+            <h1
+              className={clsx(
+                'text-fg-strong m-0 min-w-0 truncate text-lg font-semibold',
+                view !== 'screen' && 'flex-1'
+              )}
+            >
               {title}
-              {view === 'screen' && <KvmChannelBadge className="ml-3" />}
+              {/* The bar names the channel itself, for those who may change it. */}
+              {view === 'screen' && (
+                <span
+                  data-undocked-only={canOperate || undefined}
+                  className={clsx(
+                    'inline-block pl-3 empty:hidden',
+                    canOperate && 'group-has-[[data-docked]]/title:hidden'
+                  )}
+                >
+                  <KvmChannelBadge />
+                </span>
+              )}
             </h1>
-            <HostState />
+            {/* The console bar stands here while it has the room
+                (hooks/useMenuDock.ts). */}
+            {view === 'screen' && (
+              <div
+                key="console-bar"
+                ref={setConsoleBarSlot}
+                className="flex min-w-0 flex-1 justify-center"
+              />
+            )}
+            {/* The bar has the power LED in its own panel. */}
+            <div
+              data-undocked-only={hostLedPanel || undefined}
+              className={clsx(
+                'shrink-0 empty:hidden',
+                view === 'screen' && hostLedPanel && 'group-has-[[data-docked]]/title:hidden'
+              )}
+            >
+              <HostState />
+            </div>
             {tool && (
               <span className="flex items-center gap-1">
                 {fills && titleButton(t('fullscreen.toggle'), MaximizeIcon, toggleFullscreen)}
@@ -506,6 +554,8 @@ export const Console = () => {
   useDeviceTime();
   const navigate = useNavigate();
   const tab = useMatch('/settings/:tab')?.params.tab;
+  const { pathname } = useLocation();
+  useEffect(() => dismissConfirmations, [pathname]);
   const [request, setRequest] = useAtom(settingsRequestAtom);
   const setAtxEnabled = useSetAtom(atxEnabledAtom);
   const setAtxLeds = useSetAtom(atxLedsAtom);
@@ -541,7 +591,6 @@ export const Console = () => {
   // A link to a settings page from anywhere (a panel, a notice) opens it as a
   // page here; over the remote screen the same request opens the dialog.
   // While the page is locked the request waits, as it does for the dialog.
-  const { pathname } = useLocation();
   const onScreen = pathname === '/screen';
   useEffect(() => {
     if (!request || locked || onScreen) return;
@@ -563,6 +612,7 @@ export const Console = () => {
   return (
     <>
       <BrowserImageGuard blocker={locked ? undefined : blocker} />
+      <UpdateTrialNotification />
       <Settings
         page={{
           tab,

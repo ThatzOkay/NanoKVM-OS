@@ -360,6 +360,8 @@
       "toLight": "Açık tema",
       "toDark": "Koyu tema",
       "menuBar": {
+        "inTitle": "Menü çubuğu sayfa başlığında",
+        "inTitleDesc": "Pencere yeterince genişse çubuk uzak konsolun başlığında durur ve hiçbir şeyi kapatmaz. Tam ekranda ve ayrı bir pencerede görüntünün üzerinde kalır.",
         "mode": "Görüntüleme Modu",
         "modeDesc": "Otomatik gizle: fare üst kenara geldiğinde çubuk görünür.",
         "modeAuto": "Otomatik gizle",
@@ -1300,7 +1302,8 @@
       "idle": "Boşta",
       "running": "Bağlandı",
       "connecting": "Bağlanıyor",
-      "auth": "Kimlik Doğrulaması Gerekli"
+      "auth": "Kimlik Doğrulaması Gerekli",
+      "reconnecting": "Yeniden bağlanıyor"
     },
     "device": "Cihaz",
     "connected": "Bağlandı"

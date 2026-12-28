@@ -10,6 +10,7 @@
 #include "video/audio.hpp"
 #include "video/camera.hpp"
 #include "video/hdmi.hpp"
+#include "video/parameter_sets.hpp"
 #include "video/source.hpp"
 
 #include <Base64.hh>
@@ -52,6 +53,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace nkos::video::rtsp {
@@ -59,7 +61,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-const std::string settings_file = "/etc/kvm/rtsp.json";
+const std::string settings_file = "/etc/nkos/rtsp.json";
 constexpr const char *stream_name = "stream";
 constexpr const char *camera_name = "camera";
 constexpr const char *username = "stream";
@@ -82,6 +84,10 @@ std::atomic<unsigned> least_backlog{0};
 // The parameter sets for the SDP come from the first key frame; without a picture DESCRIBE answers without them.
 constexpr unsigned sdp_wait_ms = 3000;
 constexpr unsigned max_connections = 32;
+// Of these, from one address and not signed in. A connection signs in with its first request that passes the check;
+// the player asks the person for the password in between.
+constexpr unsigned max_unsigned_per_address = 8;
+constexpr auto login_timeout = 120s;
 // RTP packets over the RTSP TCP connection: much larger than a UDP datagram, so a 20 Mbit/s stream takes ~150
 // packets a second instead of ~1800 (each two send() calls and live555's per-packet work).
 constexpr unsigned rtp_packet_bytes = 16384;
@@ -449,21 +455,8 @@ private:
 	// The clients share this subscription, but each is a viewer. One whose track has not started yet counts too.
 	void count_viewers() { hdmi::set_viewers("rtsp", subscribed_ ? std::max(clients_, 1) : 0); }
 
-	// The encoder's key frames include the SmartP background pictures, which refer to a long-term picture; a
-	// client starts or resumes only at an IDR picture. Loop thread.
-	static bool idr(const Frame &f)
-	{
-		if (!f.key()) return false;
-		bool h264 = active_codec() == Codec::h264;
-		const unsigned char *p = f.data(), *end = p + f.size;
-		for (; p + 3 < end; p++) {
-			if (p[0] || p[1] || p[2] != 1) continue;
-			unsigned type = h264 ? p[3] & 0x1f : (p[3] >> 1) & 0x3f;
-			if (h264 ? type == 5 : type == 19 || type == 20) return true;
-			if (h264 ? type >= 1 && type <= 4 : type <= 31) return false;  // another picture's slice
-		}
-		return false;
-	}
+	// Loop thread.
+	static bool idr(const Frame &f) { return idr_picture(active_codec().value_or(Codec::h265), f); }
 
 	bool want_key_ = true;
 	bool lagging_ = false;  // dropped pictures (a full queue) until an IDR resumes the clients
@@ -861,25 +854,26 @@ void audio_queued(void *)
 // /stream or of /camera.
 enum class Track { video, camera };
 void track_started(int socket, unsigned char channel, Track track);
-// A client set up (SETUP) a track of /stream over its connection, and the track's end (TEARDOWN, the end of the
-// client's session): track is the subsession.
-void stream_set_up(unsigned session, const void *track, int socket);
+// A client set up (SETUP) a track of /stream over its connection or plays it there (socket, or -1 for the connection
+// whose SETUP is being answered), and the track's end (TEARDOWN, the end of the client's session): track is the
+// subsession.
+void stream_set_up(unsigned session, const void *track, int socket = -1);
 void stream_torn_down(unsigned session, const void *track);
 
 // The arguments of OnDemandServerMediaSubsession::getStreamParameters.
 #define STREAM_PARAMETERS \
-	unsigned id, sockaddr_storage const &address, Port const &rtp, Port const &rtcp, int socket, unsigned char rtp_channel, \
+	unsigned id, sockaddr_storage const &address, Port const &rtp, Port const &rtcp, Boolean tcp, unsigned char rtp_channel, \
 		unsigned char rtcp_channel, TLSState *tls, sockaddr_storage &destination, u_int8_t &ttl, Boolean &multicast, \
 		Port &server_rtp, Port &server_rtcp, void *&token
 #define STREAM_ARGUMENTS \
-	id, address, rtp, rtcp, socket, rtp_channel, rtcp_channel, tls, destination, ttl, multicast, server_rtp, server_rtcp, token
+	id, address, rtp, rtcp, tcp, rtp_channel, rtcp_channel, tls, destination, ttl, multicast, server_rtp, server_rtcp, token
 
-// The connection and channel live555 plays a client's track on, at startStream.
-void note_track(HashTable *destinations, unsigned id, void *token, Track track)
+// The channel live555 plays a client's track on, at startStream.
+void note_track(HashTable *destinations, unsigned id, void *token, int socket, Track track)
 {
 	auto *key = reinterpret_cast<char const *>(static_cast<std::uintptr_t>(id));
 	auto *dest = static_cast<Destinations const *>(destinations->Lookup(key));
-	if (token && dest && dest->isTCP) track_started(dest->tcpSocketNum, dest->rtpChannelId, track);
+	if (token && dest && dest->isTCP) track_started(socket, dest->rtpChannelId, track);
 }
 
 class Subsession : public OnDemandServerMediaSubsession {
@@ -926,20 +920,24 @@ protected:
 	void getStreamParameters(STREAM_PARAMETERS) override
 	{
 		OnDemandServerMediaSubsession::getStreamParameters(STREAM_ARGUMENTS);
-		if (!camera_ && socket >= 0) stream_set_up(id, this, socket);
+		if (!camera_ && tcp) stream_set_up(id, this);
 	}
-	void deleteStream(unsigned id, void *&token) override
+	// False: live555 keeps the stream for now.
+	Boolean deleteStream(unsigned id, void *&token) override
 	{
+		if (!OnDemandServerMediaSubsession::deleteStream(id, token)) return False;
 		if (!camera_) stream_torn_down(id, this);
-		OnDemandServerMediaSubsession::deleteStream(id, token);
+		return True;
 	}
 	// A client joining a stream that already runs starts at an IDR too.
-	void startStream(unsigned id, void *token, TaskFunc *rr, void *rr_data, unsigned short &seq, unsigned &ts,
-	                 ServerRequestAlternativeByteHandler *alt, void *alt_data) override
+	void startStream(unsigned id, void *token, int socket, TLSState *tls, TaskFunc *rr, void *rr_data,
+	                 unsigned short &seq, unsigned &ts, ServerRequestAlternativeByteHandler *alt, void *alt_data) override
 	{
+		// A client may play on another connection than the one it set the track up on.
+		if (!camera_ && socket >= 0) stream_set_up(id, this, socket);
 		// SETUP also runs for tracks the client never plays. Count the video once live555 attaches its RTP channel.
-		note_track(fDestinationsHashTable, id, token, camera_ ? Track::camera : Track::video);
-		OnDemandServerMediaSubsession::startStream(id, token, rr, rr_data, seq, ts, alt, alt_data);
+		note_track(fDestinationsHashTable, id, token, socket, camera_ ? Track::camera : Track::video);
+		OnDemandServerMediaSubsession::startStream(id, token, socket, tls, rr, rr_data, seq, ts, alt, alt_data);
 		if (camera_) loop::post([] { camera::request_key(); });
 		else loop::post([] { request_keyframe(); });
 	}
@@ -1036,12 +1034,19 @@ protected:
 	void getStreamParameters(STREAM_PARAMETERS) override
 	{
 		OnDemandServerMediaSubsession::getStreamParameters(STREAM_ARGUMENTS);
-		if (socket >= 0) stream_set_up(id, this, socket);
+		if (tcp) stream_set_up(id, this);
 	}
-	void deleteStream(unsigned id, void *&token) override
+	Boolean deleteStream(unsigned id, void *&token) override
 	{
+		if (!OnDemandServerMediaSubsession::deleteStream(id, token)) return False;
 		stream_torn_down(id, this);
-		OnDemandServerMediaSubsession::deleteStream(id, token);
+		return True;
+	}
+	void startStream(unsigned id, void *token, int socket, TLSState *tls, TaskFunc *rr, void *rr_data,
+	                 unsigned short &seq, unsigned &ts, ServerRequestAlternativeByteHandler *alt, void *alt_data) override
+	{
+		if (socket >= 0) stream_set_up(id, this, socket);
+		OnDemandServerMediaSubsession::startStream(id, token, socket, tls, rr, rr_data, seq, ts, alt, alt_data);
 	}
 	RTPSink *createNewRTPSink(Groupsock *gs, unsigned char payload_type, FramedSource *) override
 	{
@@ -1108,6 +1113,63 @@ protected:
 	{
 	}
 
+	// live555 gives a track its connection only at PLAY; the server needs it from SETUP on (drop_camera()).
+	class Connection : public RTSPClientConnection {
+	public:
+		Connection(Server &server, int socket, sockaddr_storage const &addr)
+			: RTSPClientConnection(server, socket, addr), key_(auth::login_key(address_of(addr)))
+		{
+			deadline_ = envir().taskScheduler().scheduleDelayedTask(std::chrono::microseconds(login_timeout).count(), late, this);
+		}
+		~Connection() override { envir().taskScheduler().unscheduleDelayedTask(deadline_); }
+		int socket() const { return fClientOutputSocket; }
+		bool unsigned_from(const std::string &key) const { return !signed_in_ && key_ == key; }
+
+	protected:
+		// A client that has failed too often is refused like a web login, whatever password it sends.
+		Boolean authenticationOK(char const *command, char const *suffix, char const *request) override
+		{
+			auto open = on_loop<bool>([key = key_] { return !auth::check_login_attempt(key); });
+			if (!open || !*open) {
+				setRTSPResponse("401 Unauthorized");
+				return False;
+			}
+			if (!RTSPClientConnection::authenticationOK(command, suffix, request)) return False;
+			signed_in_ = true;
+			envir().taskScheduler().unscheduleDelayedTask(deadline_);
+			return True;
+		}
+
+	private:
+		// Shut down, not deleted: live555 closes it as it does one that the client ended.
+		static void late(void *self)
+		{
+			auto *c = static_cast<Connection *>(self);
+			c->deadline_ = nullptr;
+			::shutdown(c->fClientInputSocket, SHUT_RDWR);
+		}
+
+		const std::string key_;
+		bool signed_in_ = false;
+		TaskToken deadline_ = nullptr;
+	};
+	class Session : public RTSPClientSession {
+	public:
+		Session(Server &server, u_int32_t id) : RTSPClientSession(server, id), server_(server) {}
+
+	protected:
+		void handleCmd_SETUP_afterLookup2(RTSPClientConnection *connection, ServerMediaSession *session) override
+		{
+			int before = std::exchange(server_.setup_socket_, static_cast<Connection *>(connection)->socket());
+			RTSPClientSession::handleCmd_SETUP_afterLookup2(connection, session);
+			server_.setup_socket_ = before;
+		}
+
+	private:
+		Server &server_;
+	};
+	ClientSession *createNewClientSession(u_int32_t id) override { return new Session(*this, id); }
+
 	// A send buffer for about 100 ms of a 20 Mbit/s stream over RTP over TCP (live555 asks for 50 KiB): enough for a
 	// short Wi-Fi pause; a longer one shows as a backlog in the queue, which lowers the bit rate, instead of seconds of
 	// delay hidden in the socket. A connection the server closes is reset: the video
@@ -1121,6 +1183,11 @@ protected:
 			::close(socket);
 			return nullptr;
 		}
+		if (unsigned_from(auth::login_key(address_of(addr))) >= max_unsigned_per_address) {
+			log::debug("rtsp: refused a connection from {}: {} are not signed in", address_of(addr), max_unsigned_per_address);
+			::close(socket);
+			return nullptr;
+		}
 		close_on_exec(socket);
 		RTPInterfaceForgetSocket(socket);
 		closed(socket);
@@ -1130,7 +1197,7 @@ protected:
 		linger reset{1, 0};
 		if (setsockopt(socket, SOL_SOCKET, SO_LINGER, &reset, sizeof reset) != 0)
 			log::error("rtsp: cannot set SO_LINGER: {}", std::strerror(errno));
-		return RTSPServer::createNewClientConnection(socket, addr);
+		return new Connection(*this, socket, addr);
 	}
 
 public:
@@ -1174,7 +1241,10 @@ public:
 		count_clients();
 	}
 	// RTSP thread: a track of /stream from its SETUP to its end.
-	void stream_set_up(unsigned session, const void *track, int socket) { stream_setups_[{session, track}] = socket; }
+	void stream_set_up(unsigned session, const void *track, int socket)
+	{
+		stream_setups_[{session, track}] = socket >= 0 ? socket : setup_socket_;
+	}
 	void stream_torn_down(unsigned session, const void *track) { stream_setups_.erase({session, track}); }
 	// RTSP thread: a track stopped streaming over the socket (TEARDOWN, or the end of the connection).
 	void stream_removed(int socket, unsigned char channel)
@@ -1201,16 +1271,11 @@ public:
 	}
 
 protected:
-	// A client that has failed too often is refused like a web login, even with the right password.
+	// The right password.
 	Boolean specialClientUserAccessCheck(int, sockaddr_storage const &addr, char const *, char const *) override
 	{
-		std::string key = auth::login_key(address_of(addr));
-		auto ok = on_loop<bool>([key] {
-			if (auth::check_login_attempt(key)) return false;
-			auth::clear_login_attempt(key, username);
-			return true;
-		});
-		return ok && *ok;
+		loop::post([key = auth::login_key(address_of(addr))] { auth::clear_login_attempt(key, username); });
+		return True;
 	}
 	void specialHandlingOfAuthenticationFailure(int, sockaddr_storage const &addr, char const *) override
 	{
@@ -1224,6 +1289,14 @@ protected:
 	}
 
 private:
+	unsigned unsigned_from(const std::string &key) const
+	{
+		unsigned count = 0;
+		std::unique_ptr<HashTable::Iterator> it(HashTable::Iterator::create(*fClientConnections));
+		char const *id;
+		while (auto *c = static_cast<ClientConnection *>(it->next(id))) count += static_cast<Connection *>(c)->unsigned_from(key);
+		return count;
+	}
 	// /camera: refused while the camera gives no H.264 (no camera, MJPEG chosen with the watermark off). While no
 	// client plays it the session is made again, so that its description has the parameter sets of the stream that
 	// runs now.
@@ -1296,6 +1369,7 @@ private:
 	std::map<int, std::set<unsigned char>> video_channels_;  // video channels of each client's connection
 	// The connection of every track of /stream that a client session holds (its number, the subsession).
 	std::map<std::pair<unsigned, const void *>, int> stream_setups_;
+	int setup_socket_ = -1;  // the connection whose SETUP is being answered
 	// The same for /camera, with the client's address: the connection is shut down only while the number is still its.
 	struct CameraClient {
 		std::set<unsigned char> channels;

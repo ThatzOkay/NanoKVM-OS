@@ -32,6 +32,15 @@ interactive SSO/MFA are not. Server DNS applies to the whole device while
 connected and is restored on disconnect. Arbitrary providers are not guaranteed
 compatible.
 
+The data channel uses ChaCha20-Poly1305 when the server has it. The server picks
+from what the client offers in an order of its own, usually AES-256-GCM first,
+so the client offers ChaCha20 alone and connects again with OpenVPN's own list
+when the server refuses it; that takes about a second. On a Pro, both ends on the
+device, one TCP stream runs at 16 MB/s with it, 20 MB/s with a tunnel MTU of
+1420, against 9 and 10 MB/s with AES-256-GCM: packets of a VPN are too small for
+the crypto engine. A profile with `data-ciphers` or `data-ciphers-fallback` is
+used as it is.
+
 A TAP profile puts the NanoKVM on the server's Ethernet segment without a
 bridge: it takes the address and routes the server pushes (`server` or
 `server-bridge` with an address pool); router advertisements and IPv6
@@ -45,7 +54,35 @@ TAP tunnel is encrypted by OpenVPN itself and is several times slower.
 Open the Tailscale submenu to use its existing installation/login controls.
 
 A migration from stock firmware keeps the Tailscale node: see
-[Migrating stock Sipeed firmware](STOCK-INSTALL.md#requirements-and-retained-settings).
+[How the stock migration works](STOCK-INSTALL-DETAILS.md#carried-over-settings).
+
+### HTTPS certificate
+
+NanoKVM can get a Let's Encrypt certificate for its Tailscale name, such as
+`kvm.example.ts.net`, so the browser opens that address without a warning.
+
+1. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), turn
+   on MagicDNS and HTTPS Certificates for your tailnet.
+2. In **Settings → System → Users and security → Security**, find **Certificate for the Tailscale
+   name** and select **Get certificate**. This can take a few minutes.
+3. With HTTPS on, open NanoKVM by its full Tailscale name.
+
+The certificate works alongside the one you already use: HTTPS presents it for
+the Tailscale name only, and every other name and address keeps the generated,
+uploaded or ACME certificate. By IP address the browser therefore still warns
+about a self-signed certificate, also over Tailscale.
+
+It is never requested on its own, because the name is then listed in the public
+certificate transparency logs. The logs do not make the device reachable from
+the Internet. Once you have a certificate, NanoKVM checks it twice a day and
+renews it when a third of its lifetime is left. If that fails, the page shows
+the reason, the current certificate stays in use until it expires, and NanoKVM
+tries again every hour. If you rename the device, it gets a certificate for the
+new name.
+
+The certificate and key are in `/etc/nkos/tls/tailscale.pem`. **Remove
+certificate** deletes them and stops the renewal. Uninstalling Tailscale with
+its login and settings does the same.
 
 ## ZeroTier
 
@@ -60,7 +97,7 @@ network shows **Not authorized**. Leave removes the network from this device
 only. ZeroTier can run alongside the other VPNs; avoid overlapping routes.
 
 The add-on is ZeroTier One's agent (MPL-2.0), built from ZeroTier's release
-for musl and the C906, without ZeroTier's network controller, which is
+for each chip NanoKVM OS runs on, without ZeroTier's network controller, which is
 source-available and not part of the package. A controller is not needed
 to join networks. The identity and joined networks live in
 `/var/lib/zerotier-one`, the same place as other ZeroTier installations, so

@@ -12,6 +12,7 @@ const MOUSE_SCROLL_INTERVAL_KEY = 'nano-kvm-mouse-scroll-interval';
 const KEYBOARD_LANGUAGE_KEY = 'nano-kvm-keyboard-language';
 const MENU_DISABLED_ITEMS_KEY = 'nano-kvm-menu-disabled-items';
 const MENU_AUTO_HIDE_KEY = 'nano-kvm-menu-auto-hide';
+const MENU_IN_TITLE_KEY = 'nano-kvm-menu-in-title';
 const MENU_PRESET_KEY = 'nano-kvm-menu-preset';
 const THEME_KEY = 'nano-kvm-theme';
 const KEYBOARD_LED_STATUS_VISIBLE_KEY = 'nano-kvm-keyboard-led-status-visible';
@@ -145,6 +146,14 @@ export function setMenuDisplayMode(mode: string) {
   localStorage.setItem(MENU_AUTO_HIDE_KEY, mode);
 }
 
+export function getMenuInTitle(): boolean {
+  return localStorage.getItem(MENU_IN_TITLE_KEY) !== '0';
+}
+
+export function setMenuInTitle(inTitle: boolean) {
+  localStorage.setItem(MENU_IN_TITLE_KEY, inTitle ? '1' : '0');
+}
+
 export function getTheme() {
   return localStorage.getItem(THEME_KEY);
 }
@@ -177,6 +186,34 @@ export function getDirectPlayback(): DirectPlayback {
 
 export function setDirectPlayback(mode: DirectPlayback) {
   localStorage.setItem('direct-playback', mode);
+}
+
+// The delay by stages over the picture.
+export function getVideoDelayShown(): boolean {
+  return localStorage.getItem('nano-kvm-video-delay') === '1';
+}
+
+export function setVideoDelayShown(shown: boolean) {
+  localStorage.setItem('nano-kvm-video-delay', shown ? '1' : '0');
+}
+
+// Ctrl+C and Ctrl+V of the remote console go through this browser's clipboard
+// too, and become Cmd+C and Cmd+V (or the other way) where the computer's
+// system has other keys.
+export function getClipboardKeys(): boolean {
+  return localStorage.getItem('nano-kvm-clipboard-keys') !== '0';
+}
+
+export function setClipboardKeys(on: boolean) {
+  localStorage.setItem('nano-kvm-clipboard-keys', on ? '1' : '0');
+}
+
+export function getClipboardKeysConverted(): boolean {
+  return localStorage.getItem('nano-kvm-clipboard-keys-converted') !== '0';
+}
+
+export function setClipboardKeysConverted(on: boolean) {
+  localStorage.setItem('nano-kvm-clipboard-keys-converted', on ? '1' : '0');
 }
 
 // The layout of the host a paste is typed for, and how fast: the last ones

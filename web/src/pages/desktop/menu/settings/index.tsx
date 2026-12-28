@@ -32,6 +32,8 @@ import {
   LayoutDashboardIcon,
   MessageSquareIcon,
   MonitorIcon,
+  MonitorUpIcon,
+  MoonStarIcon,
   NetworkIcon,
   PackageIcon,
   PaletteIcon,
@@ -58,7 +60,7 @@ import { useTranslation } from 'react-i18next';
 
 import { getWiFi } from '@/api/network.ts';
 import { getVirtualDevice } from '@/api/virtual-device.ts';
-import { getBluetoothState } from '@/api/vm.ts';
+import { getBluetoothState, getOLED } from '@/api/vm.ts';
 import { releasePointerMenuFocus } from '@/lib/menu-focus.ts';
 import { retryableLazy } from '@/lib/retryable-lazy.ts';
 import { agentChatOpenAtom } from '@/jotai/agent.ts';
@@ -74,7 +76,7 @@ import { menuIconButtonClass } from '@/components/ui/menu.tsx';
 import { PageLoading } from '@/components/ui/page-loading.tsx';
 import { ScrollArea } from '@/components/ui/scroll-area';
 
-import { HostSensorsPage } from './host-sensors/index.tsx';
+import { ComputerAgentPage } from './computer-agent/index.tsx';
 import { builtinMenu, orderMenu, type BuiltinMenuId, type SettingsMenuEntry } from './menu.ts';
 import { SessionActions } from './session-actions.tsx';
 import styles from './sidebar.module.css';
@@ -100,6 +102,11 @@ function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ default: T
 const About = lazyPage(() => import('./about').then((module) => ({ default: module.About })));
 const Licenses = lazyPage(() =>
   import('./about/licenses').then((module) => ({ default: module.Licenses }))
+);
+const ExternalSignInPage = lazyPage(() =>
+  import('./account/external-sign-in.tsx').then((module) => ({
+    default: module.ExternalSignInPage
+  }))
 );
 const Account = lazyPage(() => import('./account').then((module) => ({ default: module.Account })));
 const Appearance = lazyPage(() =>
@@ -161,8 +168,14 @@ const VideoSettings = lazyPage(() =>
 const WatermarkPage = lazyPage(() =>
   import('./video/watermark.tsx').then((module) => ({ default: module.WatermarkPage }))
 );
+const RecorderPage = lazyPage(() =>
+  import('./video/recorder.tsx').then((module) => ({ default: module.RecorderPage }))
+);
 const RtspPage = lazyPage(() =>
   import('./services/rtsp.tsx').then((module) => ({ default: module.RtspPage }))
+);
+const VncPage = lazyPage(() =>
+  import('./services/vnc.tsx').then((module) => ({ default: module.VncPage }))
 );
 const VPNList = lazyPage(() =>
   import('./vpn/list').then((module) => ({ default: module.VPNList }))
@@ -172,6 +185,9 @@ const OpenVPN = lazyPage(() =>
   import('./vpn/openvpn').then((module) => ({ default: module.OpenVPN }))
 );
 const System = lazyPage(() => import('./system').then((module) => ({ default: module.System })));
+const Screensaver = lazyPage(() =>
+  import('./device/screensaver.tsx').then((module) => ({ default: module.Screensaver }))
+);
 const Security = lazyPage(() =>
   import('./security').then((module) => ({ default: module.Security }))
 );
@@ -255,8 +271,10 @@ const menuIcons: Record<string, ReactNode> = {
   'radio-tower': <RadioTowerIcon size={16} />,
   rustdesk: <RustDeskIcon size={16} />,
   'scan-text': <ScanTextIcon size={16} />,
+  screensaver: <MoonStarIcon size={16} />,
   server: <ServerIcon size={16} />,
   'server-cog': <ServerCogIcon size={16} />,
+  'computer-agent': <MonitorUpIcon size={16} />,
   thermometer: <ThermometerIcon size={16} />,
   settings: <SettingsIcon size={16} />,
   shield: <ShieldIcon size={16} />,
@@ -384,6 +402,9 @@ export const Settings = ({
   // Network > Bluetooth is listed only where the Wi-Fi chip has Bluetooth.
   const [hasBluetooth, setHasBluetooth] = useState(false);
   const [bluetoothKnown, setBluetoothKnown] = useState(false);
+  // System > Screensaver is listed only where the device's screen has one.
+  const [hasSaver, setHasSaver] = useState(false);
+  const [saverKnown, setSaverKnown] = useState(false);
   // Network > Wi-Fi is left out only once the device reports no adapter:
   // until then (and when the request fails) it stays, so a link to it works.
   const [hasWifi, setHasWifi] = useState(true);
@@ -401,6 +422,14 @@ export const Settings = ({
       .catch(() => {})
       .finally(() => {
         if (active) setBluetoothKnown(true);
+      });
+    getOLED()
+      .then((rsp) => {
+        if (active && rsp.code === 0) setHasSaver(!!rsp.data?.exist && !!rsp.data.lcd?.saver);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSaverKnown(true);
       });
     getWiFi()
       .then((rsp) => {
@@ -437,6 +466,7 @@ export const Settings = ({
   const adminPages: Partial<Record<BuiltinMenuId, ReactNode>> = isAdmin
     ? {
         'video-watermark': <WatermarkPage />,
+        'video-recorder': <RecorderPage navigate={changeTab} />,
         'host-sound': <SoundPage />,
         'host-input': <InputPage />,
         usb: null,
@@ -466,23 +496,26 @@ export const Settings = ({
           <RustDeskControls onOpenLicenses={() => changeTab('about-licenses')} />
         ),
         'services-rtsp': <RtspPage />,
-        'services-host-sensors': <HostSensorsPage />,
+        'computer-agent': <ComputerAgentPage />,
+        'services-vnc': <VncPage />,
         'services-notifications': <Notifications />,
         'services-schedule': <ScheduledTasks />,
         'services-lldp': <LldpPage />,
         'services-snmp': <SnmpPage />,
         'services-ups': <UpsPage />,
         system: null,
-        'system-general': <System />,
+        'system-general': <System open={changeTab} />,
+        'system-screensaver': hasSaver ? <Screensaver /> : undefined,
         'system-access': null,
         'system-users': <Account />,
+        'system-sign-in': <ExternalSignInPage />,
         'system-security': <Security />,
         'system-date-time': <DateTimeSettings />,
         'system-recovery': <Recovery />,
         'system-upkeep': null,
         'system-updates': <Updates />,
         'system-health': null,
-        'system-events': <Events />,
+        'system-events': <Events navigate={changeTab} />,
         files: <Files />,
         'system-diagnostics': <Diagnostics />,
         ai: null,
@@ -564,9 +597,9 @@ export const Settings = ({
     setCurrentTab(tab);
   }, [pageTab, onPageTab]);
   // The address names a page that is not among the entries. The Bluetooth
-  // page comes late, so an administrator's address is judged once the device
-  // has answered about it; the other accounts have nothing to wait for.
-  const pageKnown = !isAdmin || bluetoothKnown;
+  // and screensaver pages come late, so an administrator's address is judged
+  // once the device has answered about them; the other accounts have nothing to wait for.
+  const pageKnown = !isAdmin || (bluetoothKnown && saverKnown);
   const pageMissing =
     pageTab !== undefined &&
     currentTab === pageTabOf(pageTab) &&

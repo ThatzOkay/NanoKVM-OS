@@ -30,7 +30,7 @@ The frontend and script CI suites remain mandatory. RustDesk has a host `cargo t
 
 `Upstream dependency watch` runs daily at 05:23 UTC and supports manual dispatch. It reads pins from repository files without executing downloaded package code. It reports:
 
-- **Every entry in `platform/sources.lock` and `soc/sg2002/sources.lock`**: Linux, Buildroot, U-Boot, OpenSBI, Sophgo SDK/drivers/media/sensors, AIC8800, json-c, miniz, inih, tinyalsa, zlib-ng, Opus, BusyBox devmem source, wireless-regdb, the server's libraries (libwebsockets, glaze, rapidyaml, libdatachannel with libjuice, libsrtp, usrsctp and plog, libjpeg-turbo, libspng, xz, zstd, live555, curl, Transmission), Node, pnpm and Alpine minirootfs.
+- **Every entry in `platform/sources.lock`, `soc/sg2002/sources.lock` and `soc/ax630c/sources.lock`**: Linux, Buildroot, U-Boot, OpenSBI, Sophgo SDK/drivers/media/sensors, AIC8800, json-c, miniz, inih, tinyalsa, zlib-ng, Opus, BusyBox devmem source, wireless-regdb, the server's libraries (libwebsockets, glaze, rapidyaml, libdatachannel with libjuice, libsrtp, usrsctp and plog, libjpeg-turbo, libspng, xz, zstd, live555, curl, Transmission), Node, pnpm and Alpine minirootfs.
 - **All direct npm dependencies** (the web interface and the documentation site), including dev dependencies and npm aliases, against registry `latest`, independently of cooldown or whether Dependabot can produce a lockfile update. Indirect frontend packages remain owned by Dependabot/security alerts. Unrecognized version ranges fail visibly instead of being skipped.
 - **Buildroot stable releases only**, including stable point releases. The LLVM build takes musl's compatibility headers and the f2fs-tools patches from that release, and its PR also updates the archive name and digest in `soc/sg2002/llvm`; master snapshots, release candidates and per-recipe development changes are not reported or proposed separately.
 - **All stock Alpine dependencies named in local APKBUILD `depends`/`makedepends`**, plus optional VPN packages and the core BusyBox and APK tools. Stable main/community availability is checked, for the optional VPN packages too. Installed device versions are not inspected.
@@ -52,7 +52,7 @@ miniz `2948eeba` includes fixes after 3.1.2. An older release is reported as
 history produces a review notification without rewriting pins. Branch-tip
 commits and prereleases do not qualify as release updates.
 
-**tinyalsa cadence:** monitor commits on the upstream default branch quarterly, at 05:41 UTC on January 1, April 1, July 1 and October 1. Both reports and draft PR discovery skip tinyalsa in daily runs; the quarterly run checks only tinyalsa. Manual dispatch and CLI runs default to all sources; use --cadence daily or --cadence quarterly to select a group. Commits are tracked because upstream releases are infrequent.
+**tinyalsa and Arm Optimized Routines cadence:** monitor commits on the upstream default branch quarterly, at 05:41 UTC on January 1, April 1, July 1 and October 1. Both reports and draft PR discovery skip them in daily runs; the quarterly run checks only them. Manual dispatch and CLI runs default to all sources; use --cadence daily or --cadence quarterly to select a group. Commits are tracked because upstream releases are infrequent (tinyalsa) or only tags (Arm Optimized Routines, for the C library of the Pro).
 
 **ZeroClaw** is pinned in its add-on recipe (`firmware/alpine/packages/nanokvm-zeroclaw/APKBUILD`); the publisher proposes new upstream releases there, and its build profile is recorded again after an update (see the recipe's README).
 
@@ -79,11 +79,12 @@ The scheduled workflow starts on `main` at 05:23 UTC. The report and proposal jo
 | Sources | Draft PR behavior |
 |---|---|
 | U-Boot, OpenSBI, Buildroot, zlib-ng | Update source pins; local patches/configuration and output hashes still require validation. |
-| nanokvm-llvm | Every new commit of its `main`: `backend=` and the archive's SHA-256 in `soc/sg2002/llvm/fetch` (mode `llvm-pin`). CI rebuilds with the new compiler; re-record an execution profile in the same PR if the compiler changed the code before instrumentation (the PR body says how to tell). |
+| nanokvm-llvm | Every new commit of its `main`: `backend=` and the archive's SHA-256 in `platform/llvm/fetch` (mode `llvm-pin`). CI rebuilds with the new compiler; re-record an execution profile in the same PR if the compiler changed the code before instrumentation (the PR body says how to tell). |
 | AIC8800, Sophgo osdrv/cvi_mpi/sensors, Sipeed SDK | Update the commit and the exact selected Git tree/blob IDs. **AIC8800 tracks radxa-pkg/aic8800.** Commits with unchanged selected paths do not create a PR. |
 | json-c, miniz, inih, Opus, Transmission, tinyalsa, wireless-regdb, BusyBox devmem | Update source commits or archive URLs and SHA-256, plus companion metadata and archive/extraction paths where applicable. |
-| Node.js, pnpm, Alpine minirootfs | Update archive pins; Node stays in the selected major and minirootfs in the selected Alpine branch. |
-| libwebsockets, glaze, rapidyaml, libjpeg-turbo, libspng, xz, zstd, live555, CUPS | Update the source URL and SHA-256. Check the local patches, including the USB printer changes for CUPS. |
+| Node.js, pnpm, Alpine minirootfs | Update archive pins; pnpm follows the `latest` tag of the `pnpm` package, because that of its platform packages is not kept up; Node stays in the selected major and minirootfs in the selected Alpine branch. |
+| libwebsockets, glaze, rapidyaml, libjpeg-turbo, libspng, xz, zstd, CUPS | Update the source URL and SHA-256. Check the local patches, including the USB printer changes for CUPS. |
+| live555 | Request review of the latest release on live555.com, with one PR open at a time: releases can be a day apart, live555.com keeps only the latest archive, and mirrors can be behind. Compare the source with the official archive. |
 | libdatachannel with libjuice, libsrtp, usrsctp and plog | One daily check and one draft per stable libdatachannel release. Resolve all four gitlinks at that release commit and verify their repositories and trees. The parent pin covers the unpacked archive, which omits all gitlinks, including unused dependencies. A missing or unexpected submodule produces a review notification with no partial changes. Check the local WebRTC patches before merging. |
 | curl, musl | Request review of the build-time curl pin against Alpine’s runtime libcurl, or of musl against Alpine patches, ABI and toolchain requirements. |
 | OCR converter image, MCP specification, Windows sensor .NET LTS | Request review before changing the toolchain or protocol. |
@@ -117,10 +118,11 @@ There are two separate build inputs: Buildroot's BusyBox for the early-boot init
 `python3 scripts/check-upstream.py --inventory` validates that:
 
 1. Every tracked npm, Cargo, Rust toolchain, pip, NuGet and Docker manifest, and every local composite action, has a matching Dependabot directory on the default branch. A new Go module also requires an explicit monitoring decision.
-2. Every platform source-lock entry has exactly one monitor owner.
-3. Every explicitly selected Buildroot package has a monitored recipe or a declared feature relationship.
-4. Each monitored source has a PR policy or an explicit report-only reason. Linux has its own publisher.
-5. Source-pin expressions resolve unambiguously; frontend dependency syntax is understood.
+2. The dependency lists of the shared and chip-specific Alpine recipes can be read.
+3. Every platform source-lock entry has exactly one monitor owner.
+4. Every explicitly selected Buildroot package has a monitored recipe or a declared feature relationship.
+5. Each monitored source has a PR policy or an explicit report-only reason. Linux has its own publisher.
+6. Source-pin expressions resolve unambiguously; frontend dependency syntax is understood.
 
 The same contracts run in CI (`Init scripts and tooling`) on every pull request and push to main. Adding a new input without its monitor fails CI. New Ruby/PHP/Maven manifest families also fail visibly until coverage is implemented.
 

@@ -40,9 +40,10 @@ zstd       https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.
 curl       https://curl.se/download/curl-8.24.0.tar.xz        fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
 # Image downloads by BitTorrent (nkos-torrent): Transmission's release archive, with its bundled libraries.
 transmission https://github.com/transmission/transmission/releases/download/4.1.5/transmission-4.1.5.tar.xz 187b86e72850fad36d0cc29ec8a7e7983668c497c674c09247be881efe386105
-# RTSP server: live555 (live.com keeps only the latest archive; VideoLAN's contrib mirror keeps each release).
-live555    https://download.videolan.org/pub/contrib/live555/live.2026.06.24.tar.gz b22182db20fe554be886f74c453f6b900e471de9585a401b0b60228aebc27ef7
-# musl 1.2.6 with Alpine runtime patches through r7 and C906 memory routines in soc/sg2002/musl.
+# RTSP server: live555 2026.12.26. live555.com keeps only the latest archive, so the source is a Git mirror that imports
+# each release. This is its 2026.12.25; server-cpp/patches/live555/0006 makes the code that of the 2026.12.26 archive.
+live555    https://github.com/greenjava/live555.git          6714d6804d1b9eddd8086823c4c7d031d05d4a3c  .=7467bd0f708894d28dc9ddce3fc54c2177f92494
+# musl 1.2.6 with Alpine runtime patches through r7, and memory and string routines in soc/sg2002/musl and soc/ax630c/musl.
 musl       https://musl.libc.org/releases/musl-1.2.6.tar.gz d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 openssl https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 json-c     https://github.com/json-c/json-c.git              aa716cd8d663c976b99b0f30f102ee1d8ef63146  .=00e916a56cc3170c16771cc1f97d6eaef92fc578
@@ -59,7 +60,7 @@ lolcat     https://github.com/jaseg/lolcat/archive/refs/tags/v1.5.tar.gz  2af79b
 busybox    https://busybox.net/downloads/busybox-1.38.0.tar.bz2                34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2
 regdb      https://cdn.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-2026.09.03.tar.xz  b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d
 node https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
-pnpm       https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.8.1.tgz  8178a5581db169d9913fd6f918933b141cd6a760aab75a3c1f25e36a3ff1b5d8
+pnpm       https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.31.0.tgz  00ba7af7b68c4d5ad38960cfd746c41b543991542e1c3462a0fc83e0aefd926a
 
 # Alpine packages and the root file system.
 alpine https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/riscv64/alpine-minirootfs-3.25.1-riscv64.tar.gz a063c755016f21902d3fee36674737e9dffd2008b610eeefe59221512c93cd72
@@ -68,3 +69,5 @@ alpine https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/riscv64/alpine-minir
 alpine-signer https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53
 # The NanoKVM Pro root file system (soc/ax630c/build-rootfs.sh).
 alpine-aarch64 https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.1-aarch64.tar.gz ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964
+# Root file systems of ARMv7 chips.
+alpine-armv7  https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/alpine-minirootfs-3.25.1-armv7.tar.gz  8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469

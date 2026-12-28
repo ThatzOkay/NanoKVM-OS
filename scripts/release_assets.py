@@ -3,15 +3,28 @@ import hashlib
 import re
 from pathlib import Path
 
+import chips
+
 OS_TAG = re.compile(r'v(\d+)\.(\d+)\.(\d+)(-beta(?:\.([1-9]\d*))?)?')
+# 4.x has a branch and a feed of its own. Every later major is released from
+# main and reaches the devices of the one before through stable and beta.
+LEGACY_MAJOR = 4
 STORAGE_PREFIX = 'os-packages-'
 STORAGE_MARKER = re.compile(r'<!-- nanokvm-package-storage: ([^\s]+) -->')
 TECHNICAL = {'APKINDEX.tar.gz', 'Packages.adb', 'packages.json', 'addons.json',
              'build-manifest.json', 'installed-packages.txt', 'installed-licenses.txt'}
 # addons.json is accepted for old builds, not produced by current OS releases.
 REQUIRED = TECHNICAL - {'build-manifest.json', 'addons.json'}
-OFFLINE_BUNDLE = re.compile(r'NanoKVM-OS-(v[0-9A-Za-z.-]+)-offline\.tar')
+# The chips whose archive names them; the first one's does not.
+FEEDS = [chip.feed for chip in chips.chips().values() if chip.infix]
+OFFLINE_BUNDLE = re.compile(r'NanoKVM-OS-(' + OS_TAG.pattern + r')(-(?:' + '|'.join(FEEDS) + r'))?-offline\.tar')
 STOCK_INSTALLER = re.compile(r'nanokvm_\d+\.\d+\.\d+\.tar\.gz')
+
+
+def is_current(tag):
+    """Whether a tag belongs to the line of main: any major after 4.x."""
+    match = OS_TAG.fullmatch(tag)
+    return bool(match and int(match[1]) > LEGACY_MAJOR)
 
 
 def newer_public_os(releases, tag, include_beta=False):
@@ -61,12 +74,11 @@ def public_checksum_name(tag):
     return f'SHA256SUMS.{tag}'
 
 
-def pro_installer_name(tag):
-    match = OS_TAG.fullmatch(tag)
-    if not match or match[1] != '5':
-        raise ValueError(f'Pro installer requires a 5.x release: {tag}')
-    number = f'.{match[5]}' if match[5] else ''
-    return f'{tag[1:].split("-", 1)[0]}-pro-beta{number}.tar'
+def pro_names(tag):
+    """Public Pro downloads. The factory slot B installer was only for the 5.4 betas."""
+    if not is_current(tag):
+        raise ValueError(f'Pro downloads require a release after 4.x: {tag}')
+    return f'nanokvm_pro_{tag[1:]}.tar.gz', f'Pro-SD-NanoKVM-OS-{tag}.img.xz'
 
 
 def digest(path):
@@ -89,7 +101,7 @@ def split(directory, version):
             raise ValueError(f'Not a regular release file: {file}')
         if (image_versions(file.name) or STOCK_INSTALLER.fullmatch(file.name)
                 or OFFLINE_BUNDLE.fullmatch(file.name)
-                or (version.startswith('v5.') and file.name == pro_installer_name(version))):
+                or (is_current(version) and file.name in pro_names(version))):
             public.append(file)
         elif file.name in TECHNICAL or file.name.endswith('.apk'):
             packages.append(file)
@@ -123,11 +135,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
     parser.add_argument('version')
-    parser.add_argument('--pro-installer', type=Path)
+    parser.add_argument('--pro-migration', type=Path)
+    parser.add_argument('--pro-sd', type=Path)
     args = parser.parse_args()
-    if args.pro_installer:
-        source = args.pro_installer
+    for index, source in enumerate((args.pro_migration, args.pro_sd)):
+        if source is None:
+            continue
         if source.is_symlink() or not source.is_file() or not source.stat().st_size:
-            parser.error('Missing or invalid Pro installer')
-        source.rename(args.directory / pro_installer_name(args.version))
+            parser.error(f'Missing or invalid Pro package: {source}')
+        source.rename(args.directory / pro_names(args.version)[index])
     split(args.directory, args.version)

@@ -6,6 +6,8 @@
 
 namespace nkos::soc {
 
+std::string boot_reason();
+
 inline constexpr RateTier rate_tiers[] = {{1280, 720, 120}, {1920, 1088, 100}, {2560, 1440, 60},
                                           {2560, 1600, 50}, {3440, 1440, 40}, {0, 0, 30}};
 inline constexpr int frequencies[] = {850, 1000, 1050, 1075, 1100, 1125, 1150};
@@ -13,6 +15,9 @@ inline constexpr int fallback_frequencies[] = {850, 1000};
 inline constexpr std::string_view cpufreq_drivers[] = {"nanokvm-cpufreq", "sg2002-cpufreq"};
 inline constexpr std::string_view thermal_zones[] = {"nanokvm-cpu", "sg2002-cpu"};
 inline constexpr std::string_view hwmon[] = {"nanokvm", "sg2002"};
+inline constexpr std::string_view packages[] = {"nanokvm-kmod", "nanokvm-bootloader", "nanokvm-musl",
+                                                "nanokvm-exfatprogs1", "nanokvm-tpu"};
+inline constexpr std::string_view services[] = {"nanokvm-storage", "nanokvm-modules", "nanokvm-board"};
 
 inline constexpr Chip chip{
 	// The TX FIFO allocation qualifies only six IN endpoints.
@@ -60,13 +65,17 @@ inline constexpr Chip chip{
 		.hwmon = hwmon,
 	},
 	.system = {
-		.service = "nanokvm-app",
+		.services = services,
+		.boot_image = "/boot/boot.sd",
+		.package_directory = "riscv64",
+		.packages = packages,
 		.ssh_state_service = "",
 		.unique_id_file = "/sys/class/cvi-base/base_uid",
 		.root_carrier = "",
 		.shutdown_action = "",
 		// ATX pins are never guessed.
 		.unidentified_board = "",
+		.boot_reason = boot_reason,
 	},
 };
 

@@ -3,6 +3,7 @@
 
 #include "common/log.hpp"
 #include "common/loop.hpp"
+#include "http/named_certificate.hpp"
 #include "http/websocket.hpp"
 
 #include <libwebsockets.h>
@@ -236,7 +237,10 @@ void forget(Pss *pss)
 		stream->wsi_ = nullptr;
 		if (stream->on_close) stream->on_close();
 	}
-	if (pss->session->sink && !pss->session->sink_ended) pss->session->sink->aborted();
+	if (auto &sink = pss->session->sink) {
+		if (!pss->session->sink_ended) sink->aborted();
+		else if (pss->session->response.pending) sink->left();
+	}
 	open_requests.erase(pss->session->request.id);
 	delete pss->session;
 	pss->session = nullptr;
@@ -561,6 +565,7 @@ int callback(lws *wsi, enum lws_callback_reasons reason, void *user, void *in, s
 	}
 	case LWS_CALLBACK_OPENSSL_LOAD_EXTRA_SERVER_VERIFY_CERTS:
 		vhost_ssl_ctx = static_cast<SSL_CTX *>(user);
+		offer_named_certificate(vhost_ssl_ctx);
 		return 0;
 	case LWS_CALLBACK_HTTP: {
 		auto *vd = static_cast<VhostData *>(lws_get_vhost_user(lws_get_vhost(wsi)));
@@ -778,6 +783,7 @@ int callback(lws *wsi, enum lws_callback_reasons reason, void *user, void *in, s
 					else if (whole)
 						more = !lws_send_pipe_choked(wsi);
 				} while (more);
+				if (stream->queue_.empty() && !stream->ended_ && stream->on_drained) stream->on_drained();
 				if (!stream->queue_.empty() || stream->ended_) lws_callback_on_writable(wsi);
 				return 0;
 			}
@@ -801,6 +807,9 @@ int callback(lws *wsi, enum lws_callback_reasons reason, void *user, void *in, s
 int fd_callback(lws *wsi, enum lws_callback_reasons reason, void *user, void *in, size_t len)
 {
 	switch (reason) {
+	case LWS_CALLBACK_FILTER_PROTOCOL_CONNECTION:
+		// Network connections use the other protocol.
+		return 1;
 	case LWS_CALLBACK_RAW_RX_FILE: {
 		// A copy: the callback may end its own watch.
 		if (auto *w = watched_of(wsi)) {

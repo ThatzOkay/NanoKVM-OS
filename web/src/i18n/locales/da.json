@@ -360,6 +360,8 @@
       "toLight": "Lyst tema",
       "toDark": "Mørkt tema",
       "menuBar": {
+        "inTitle": "Menulinje i sidens titel",
+        "inTitleDesc": "Når vinduet er bredt nok, står bjælken i fjernkonsollens titel og dækker ikke noget. I fuldskærm og i et separat vindue bliver den over billedet.",
         "mode": "Visningstilstand",
         "modeDesc": "Skjul automatisk: bjælken vises, når musen når den øverste kant.",
         "modeAuto": "Skjul automatisk",
@@ -1295,7 +1297,8 @@
       "idle": "Tomgang",
       "running": "Tilsluttet",
       "connecting": "Tilslutning",
-      "auth": "Godkendelse påkrævet"
+      "auth": "Godkendelse påkrævet",
+      "reconnecting": "Genopretter forbindelse"
     },
     "device": "Enhed",
     "connected": "Tilsluttet"

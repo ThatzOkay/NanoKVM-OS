@@ -5,6 +5,7 @@
 #include "common/log.hpp"
 #include "common/loop.hpp"
 #include "config/config.hpp"
+#include "device/soc.hpp"
 #include "http/server.hpp"
 #include "http/websocket.hpp"
 #include "system/failsafe.hpp"
@@ -13,6 +14,7 @@
 #include "video/audio.hpp"
 #include "video/h264_profile.hpp"
 #include "video/hdmi.hpp"
+#include "video/link_delay.hpp"
 #include "video/rtc_common.hpp"
 #include "video/source.hpp"
 #include "video/dtls_seal.hpp"
@@ -62,6 +64,8 @@ constexpr std::size_t single_frame_bytes = (64u << 20) + 9;
 constexpr auto keyframe_interval = 1s, keyframe_max_interval = 8s;
 // A viewer's loss is the share of the packets its page asked for again, taken over this long.
 constexpr auto loss_window = 1s;
+// The share a viewer counts as losing while the packets pile up on its link (LinkDelay): above RateCap::lag_share.
+constexpr double queued_share = 0.25;
 // For this long after the Auto bit rate stepped down for its viewers, no packet a page asks for is sent again: on a
 // link narrower than the stream the repeats take the room of the stream itself, and the link stays full, and the page
 // asking, however far the rate is lowered. A step comes with a key frame, so the viewer needs none of the old packets.
@@ -321,6 +325,26 @@ private:
 	std::array<std::uint32_t, 8192> asked_{};  // packet number + 1 by number modulo the size; 0: none
 };
 
+// The round trips of this stream by the page's reports. on_trip runs on the handler's thread.
+class RoundTrips : public rtc::MediaHandler {
+public:
+	RoundTrips(std::uint32_t ssrc, std::function<void(std::chrono::milliseconds)> on_trip)
+	    : ssrc_(ssrc), on_trip_(std::move(on_trip)) {}
+	void incoming(rtc::message_vector &messages, const rtc::message_callback &) override
+	{
+		for (const auto &message : messages) {
+			if (message->type != rtc::Message::Control) continue;
+			auto *d = reinterpret_cast<const unsigned char *>(message->data());
+			if (auto trip = report_round_trip(d, message->size(), ssrc_, ntp_middle(std::chrono::system_clock::now())))
+				on_trip_(*trip);
+		}
+	}
+
+private:
+	std::uint32_t ssrc_;
+	std::function<void(std::chrono::milliseconds)> on_trip_;
+};
+
 struct Peer;
 
 // The viewers on the shared stream (one codec at a time), as the Go WebRTCManager.
@@ -362,6 +386,7 @@ struct Peer : http::WsHandler, std::enable_shared_from_this<Peer> {
 	long sent_packets = 0, nacked_packets = 0;
 	double loss = 0, lost_pictures = 0;
 	Clock::time_point loss_since{};
+	LinkDelay delay;
 	// A request of its page was kept from the resender (repair_held): it needs a key frame when that ends.
 	bool unrepaired = false;
 	// The highest H.264 stream this viewer takes: the one of the payload answered (offered_h264). The stream is never
@@ -491,6 +516,11 @@ struct Peer : http::WsHandler, std::enable_shared_from_this<Peer> {
 				if (!p) return;
 				p->nacked_packets += packets;
 				if (held) p->unrepaired = true;
+			});
+		}));
+		packetizer->addToChain(std::make_shared<RoundTrips>(ssrc, [weak](std::chrono::milliseconds trip) {
+			loop::post([weak, trip] {
+				if (auto p = weak.lock()) p->delay.add(trip, Clock::now());
 			});
 		}));
 		packetizer->addToChain(std::make_shared<rtc::PliHandler>([] { loop::post([] { request_keyframe(); }); }));
@@ -798,8 +828,10 @@ void Manager::frame(const Frame &frame)
 		}
 		auto packets = static_cast<long>((frame.size + rtp_mtu - rtp_header - 1) / (rtp_mtu - rtp_header));
 		p->sent_packets += packets;
-		if (p->loss <= 0) continue;
-		p->lost_pictures += p->loss;
+		// A link that queues the stream instead of dropping it counts as losing a share that lowers the rate.
+		double lost = p->delay.piling_up(now) ? std::max(p->loss, queued_share) : p->loss;
+		if (lost <= 0) continue;
+		p->lost_pictures += lost;
 		if (p->lost_pictures >= 1) {
 			p->lost_pictures -= 1;
 			report_lag(p);
@@ -815,6 +847,31 @@ void Manager::ended()
 	codec.reset();
 	hdmi::set_viewers("webrtc", 0);
 	for (auto *p : targets) p->ended();
+}
+
+class SrtpProtector final : public rtc::SrtpProtector {
+public:
+	explicit SrtpProtector(std::unique_ptr<srtp_frame::Protector> p) : p_(std::move(p)) {}
+	bool protect(std::byte **packets, std::size_t *sizes, std::size_t count) override
+	{
+		return p_->protect(packets, sizes, count);
+	}
+
+private:
+	static_assert(srtp_frame::room <= rtc::SrtpProtectorRoom);
+	std::unique_ptr<srtp_frame::Protector> p_;
+};
+
+// The SRTP profiles of every connection, the cheapest on this chip first, and their protector.
+void install_srtp()
+{
+	const std::string gcm = "SRTP_AEAD_AES_128_GCM", ctr = "SRTP_AES128_CM_SHA1_80";
+	rtc::SetSrtpProfiles(soc::chip.crypto.srtp_gcm ? gcm + ":" + ctr : ctr);
+	rtc::SetSrtpProtectorFactory([](const std::string &profile, const unsigned char *key, std::size_t key_size,
+	                                const unsigned char *salt, std::size_t salt_size) -> std::unique_ptr<rtc::SrtpProtector> {
+		auto protector = srtp_frame::Protector::make(profile, {key, key_size}, {salt, salt_size}, true);
+		return protector ? std::make_unique<SrtpProtector>(std::move(protector)) : nullptr;
+	});
 }
 
 } // namespace
@@ -838,9 +895,9 @@ void cleanup()
 
 void add_routes(http::Router &router)
 {
-	// Outbound SRTP of every connection on the CryptoDMA engine, a frame per request; AES-128-GCM DTLS records of a
+	// Outbound SRTP of every connection on the crypto engine, a frame's packets together; AES-128-GCM DTLS records of a
 	// data channel's burst likewise (the RustDesk bridge's connections use the same library).
-	srtp_frame::install();
+	install_srtp();
 	dtls_seal::install();
 	rtc::InitLogger(rtc::LogLevel::Warning, [](rtc::LogLevel level, std::string message) {
 		if (level <= rtc::LogLevel::Error) log::error("webrtc: {}", message);

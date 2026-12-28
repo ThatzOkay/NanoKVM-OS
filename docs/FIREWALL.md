@@ -46,13 +46,18 @@ An empty source list leaves automatic access disabled.
 
 The firewall checks listening sockets every three seconds and shows the
 service, protocol, port and destination of each automatic allowance. It
-recognizes the Web UI, SSH, RTSP, IPMI, mDNS, Redfish
+recognizes the Web UI, SSH, RTSP, VNC, IPMI, mDNS, Redfish
 discovery (SSDP), SNMP and TCP OpenVPN. Stopping a
 listener removes its allowance on the next successful check. The kernel also
 expires permissions after ten seconds if the checks stop. Manual Filter Rules
 are evaluated first and can deny an otherwise allowed connection.
 
 Open **Active rules** to read the filter and packet counters currently loaded in the kernel.
+
+The NanoKVM server loads the filter when it starts, before it opens the Web UI.
+SSH and other services that start earlier can be reached without the filter
+for the first seconds after a boot, and as long as the server does not run or
+cannot load the filter (`firewall startup failed` in the log).
 
 NanoKVM replaces only `table inet nkos_fw` in one transaction. Other nftables
 tables can still enforce their own policy.

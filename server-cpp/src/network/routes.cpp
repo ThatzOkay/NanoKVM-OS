@@ -13,6 +13,8 @@
 #include "http/server.hpp"
 
 #include <algorithm>
+#include <mutex>
+#include <system_error>
 #include <thread>
 
 namespace nkos::network {
@@ -912,6 +914,34 @@ void set_mac_name(const Call &call, http::Response &res)
 	});
 }
 
+void add_mac(const Call &call, http::Response &res)
+{
+	auto b = Binder::bind(call.data, false);
+	std::string mac, name;
+	if (b.ok()) {
+		b.str("Mac", "mac", mac);
+		b.str("Name", "name", name);
+	}
+	if (!b.ok() || mac.empty()) return fail(res, -1, "invalid arguments");
+	defer_call(call, res, [mac, name](http::Response &out) {
+		auto [code, msg] = add_wol_mac(mac, name);
+		if (code) return fail(out, code, msg);
+		ok(out);
+	});
+}
+
+void scan_wol(const Call &call, http::Response &res)
+{
+	defer_call(call, res, [requested = go_query(call.data.query, "interface")](http::Response &out) {
+		auto iface = select_wol_interface(requested);
+		if (!iface) return fail(out, -2, "invalid network interface");
+		std::string error;
+		auto scan = scan_lan(*iface, error);
+		if (!scan) return fail(out, -3, error);
+		ok(out, lan_scan_json(*scan));
+	});
+}
+
 void delete_mac(const Call &call, http::Response &res)
 {
 	auto decoded = decode_delete_mac(call.data);
@@ -936,19 +966,42 @@ void get_wol_interfaces(const Call &call, http::Response &res)
 	});
 }
 
+// The requests (their id and headers) that the running search answers; one starts it, the others join.
+std::mutex peers_mutex;
+std::vector<std::pair<std::uint64_t, decltype(http::Response::headers)>> peers_waiting;
+
 void get_peers(http::Request &req, http::Response &res)
 {
-	// About three seconds of listening: a thread of its own, as a goroutine, not a slot of the blocking pool.
+	std::lock_guard lock(peers_mutex);
 	res.pending = true;
-	std::thread([id = req.id, headers = res.headers] {
+	peers_waiting.emplace_back(req.id, res.headers);
+	if (peers_waiting.size() > 1) return;
+	// About three seconds of listening: a thread of its own, as a goroutine, not a slot of the blocking pool.
+	auto search = [] {
 		auto peers = browse_peers(std::chrono::steady_clock::now() + std::chrono::seconds(3));
 		std::stable_sort(peers.begin(), peers.end(), [](const Peer &a, const Peer &b) { return a.name < b.name; });
-		http::Response out;
-		out.headers = headers;
-		out.set_header("Cache-Control", "no-store");
-		ok(out, "{\"peers\":" + peers_json(peers) + "}");
-		http::complete(id, std::move(out));
-	}).detach();
+		const std::string answer = "{\"peers\":" + peers_json(peers) + "}";
+		decltype(peers_waiting) waiting;
+		{
+			std::lock_guard lock(peers_mutex);
+			waiting.swap(peers_waiting);
+		}
+		for (auto &[id, headers] : waiting) {
+			http::Response out;
+			out.headers = std::move(headers);
+			out.set_header("Cache-Control", "no-store");
+			ok(out, answer);
+			http::complete(id, std::move(out));
+		}
+	};
+	try {
+		std::thread(search).detach();
+	} catch (const std::system_error &e) {
+		peers_waiting.clear();
+		res.pending = false;
+		log::error("discovery: no thread for the search: {}", e.what());
+		fail(res, -2, "the search did not start");
+	}
 }
 
 void get_webrtc_servers(const Call &call, http::Response &res)
@@ -1151,6 +1204,8 @@ void add_routes(http::Router &router)
 	router.add("GET", "/api/network/wol/interfaces", auth::guarded(handler(get_wol_interfaces)));
 	router.add("GET", "/api/network/peers", auth::guarded(get_peers));
 
+	router.add("GET", "/api/network/wol/scan", auth::guarded(handler(scan_wol), admin));
+	router.add("POST", "/api/network/wol/mac", auth::guarded(handler(add_mac), admin));
 	router.add("DELETE", "/api/network/wol/mac", auth::guarded(handler(delete_mac), admin));
 	router.add("POST", "/api/network/wol/mac/name", auth::guarded(handler(set_mac_name), admin));
 	router.add("GET", "/api/network/wifi/scan", auth::guarded(handler(scan_wifi), admin));
