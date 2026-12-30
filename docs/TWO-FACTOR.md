@@ -10,7 +10,7 @@ Codes are six digits, change every 30 seconds and use HMAC-SHA1, the defaults of
 
 ## Signing in
 
-After a correct password the sign-in page asks for the code. The password check returns code `-6` with a `challenge`; `POST /api/auth/login/totp` with `{challenge, otp}` finishes the sign-in within five minutes, from the same address, with at most five codes. Wrong codes count toward the same lockout as wrong passwords, also across new challenges. After ten wrong app codes for an account within an hour, whatever addresses they came from, new addresses get code `-5` for further app codes; a recovery code still signs in there, and an address from which the account is signed in, or has signed in with a second factor since the server started (the last 16), takes app codes as before. A browser whose address changes between the two steps gets code `-8` and signs in again.
+After a correct password the sign-in page asks for the code. The password check returns code `-6` with a `challenge`; `POST /api/auth/login/totp` with `{challenge, otp}` finishes the sign-in within five minutes, from the same address, with at most five codes. Wrong codes count toward the same lockout as wrong passwords, also across new challenges. A locked address gets code `-5` with `retryAfter`, the seconds until it may try again, and the sign-in page counts them down. After ten wrong app codes for an account within an hour, whatever addresses they came from, new addresses get code `-5` for further app codes; a recovery code still signs in there, and an address from which the account is signed in, or has signed in with a second factor since the server started (the last 16), takes app codes as before. A browser whose address changes between the two steps gets code `-8` and signs in again.
 
 Scripts that sign in with one request send the code with the password: `POST /api/auth/login` with `otp` next to `username` and `password` (and the `X-NanoKVM-Return-Token: true` header for a bearer token). An account used by scripts that cannot produce codes is better left without a second factor.
 
@@ -37,6 +37,8 @@ lasts five minutes for that session:
 - creating, changing and deleting accounts, setting their passwords and
   resetting their second factor;
 - setting up two-factor authentication, which could shut the owner out;
+- linking the account to a person at the [OpenID Connect provider](EXTERNAL-SIGN-IN.md#linking-an-account-of-the-device),
+  and removing the link;
 - turning SSH on, including when root keeps its current password;
 - installing or removing a custom TLS certificate.
 

@@ -1,5 +1,10 @@
 # AX630C (NanoKVM Pro)
 
+[Install on eMMC](migration.md) · [Boot from microSD](sd-card.md) · [Update NanoKVM OS](update.md)
+
+The eMMC installer was tested on a Pro Desk with LT6911UXC. Back up `/data` before migration and keep a recovery image available. The SD image has not yet been tested on hardware.
+If you still run a 5.4 beta, [return to factory slot A](slot-b.md#return-to-slot-a) before installing the stable release.
+
 The Sipeed NanoKVM Pro is built on the Axera AX630C (two Cortex-A53 cores,
 1 GiB DDR, 32 GB eMMC). This directory holds the mainline kernel for it, a
 mainline U-Boot that replaces the stock one, and the tools to boot both from
@@ -192,11 +197,14 @@ On top of them:
   it and compares it afterwards. The touch driver binds only where the
   controller answers. The server names the model by the label, and without
   one by the touch controller.
-
-I saw no RTC counter progress in three 1.5-second samples with both
-clock gates open. The second register range overlaps the common clock
-controller. Check the 32 kHz source and backup supply before enabling
-the RTC. The system continues to use `swclock` and network time.
+- `0066` adds the RTC. Its registers read as zero until a password is
+  written, so the counter seems to stand still. The driver selects the RTC's
+  internal clock when the time is first set: the board seems to have no
+  32 kHz crystal, and with that input the counter runs 2.6 times too fast. On
+  a Desk-B the internal clock was within 3 ppm, and the time survived a
+  restart and a watchdog reset. A power cut is not tested. The kernel sets
+  the clock from the RTC at boot and writes it back every 11 minutes while
+  the clock is synchronised, `nanokvm-clock` at shutdown.
 
 I could read the root CoreSight ROM table. Reading the child component
 ID was followed by a board reset. I have no verified trace source,
@@ -463,9 +471,9 @@ the board restarts into slot A. An installation on the whole eMMC (`/nkos/carrie
 other system to return to and is confirmed at once.
 An explicit SSH disable also survives a reboot and counts as a successful
 policy decision. A boot that does not reach `nkos-boot-ok` ends in a watchdog reset to A after
-60 seconds. Confirmation does not require a DHCP lease. Without an RTC, `swclock` starts the clock at the
-last shutdown time, and `nanokvm-clock` not before the installed release,
-until chrony sets it.
+60 seconds. Confirmation does not require a DHCP lease. The kernel starts the clock at the time of the RTC.
+After a power loss `nanokvm-clock` starts it at the last shutdown with a synchronised clock, and
+not before the installed release, until chrony sets it.
 
 To install it from the stock system, after writing slot B as above:
 
@@ -573,7 +581,8 @@ AArch64. This setting does not affect the JENC hardware encoder.
   into a second DMA-BUF that the encoder imports. The application owns
   both buffers exclusively until the synchronous job completes. The driver
   computes the sampling steps and eight phases of bilinear filter weights.
-- VPP accepts input up to 4096×2160 and output from 96×32 with at most
+- VPP accepts input up to 4096 pixels on either side, at most the area of
+  4096×2304, and output from 96×32 with at most
   20:1 reduction on each axis. Both heights must be even. Widths must
   be multiples of 16, or 32 when the input is wider than 2560. In that
   case I split the image vertically down the middle to fit the line
@@ -697,7 +706,7 @@ service handles MCP and agent requests. The Pro image carries the models
 locally. Both OCR passes and classification run on the device.
 
 The [PP-OCRv6 small detector](https://huggingface.co/AXERA-TECH/PPOCR_v6/tree/932f227f22b4f838d2cff2b54161aafe30d77a80)
-scans planar BGR images up to 4096×2160 in overlapping tiles with a
+scans planar BGR images up to 4096×2160 or 2160×4096 in overlapping tiles with a
 512-pixel stride. The helper skips uniform tiles, merges overlapping boxes
 and estimates the slope of long lines. It straightens angled crops and
 separates adjacent horizontal rows at blank scanlines.
@@ -832,6 +841,18 @@ a rollback on failure. The server can run without the USB gadget.
   the interpolation leaves images 26 to 35 dB below a 5 to 8 kHz tone.
   The LT6911D audio path needs a hardware test.
   It loads `hantro-vpu` after VIN to register JENC and VENC.
+- The receiver is the largest source of heat at idle, so the server cuts its
+  power (`/proc/lt6911_info/power`) while nobody needs the picture: at once
+  when capture is turned off, and after five minutes without viewers.
+  **Settings → Video** changes the time (`/etc/nkos/hdmi_idle_timeout`,
+  minutes; 0 keeps the receiver on). The screen watch, the recorder, a
+  listener to HDMI audio and a notification channel that takes HDMI signal
+  events keep it on. The next viewer waits about three seconds for the
+  picture. The LT86102 splitter stays on: the computer keeps the monitor and
+  the HDMI output keeps working. Do not cycle `hdmi_power` while the receiver
+  is off: the splitter then shows the computer no monitor. An EDID change
+  powers the receiver for ten seconds, in which the computer reads it.
+  A stopping server switches it on: an older one started next cannot.
 - `nanokvm-app` is the service of the SG2002: its supervisor restarts the
   server, keeps the last exits for the video recovery page, and the first
   start writes the same default video settings. Direct and WebRTC are
@@ -941,8 +962,11 @@ written by `panel-assets.py` (Inter glyphs and Lucide icons as four-bit
 coverage masks; it needs Pillow, `rsvg-convert` and Inter 4.0) and is
 committed, as the boot logo is.
 
-The status shows the device's name, its address, the HDMI mode and what is
-connected. The knob drives a menu: a turn selects a line or changes a value,
+The status shows the device's name, the time, its address, the HDMI mode (or
+that the capture is paused) and, as icons that light up, what is connected:
+the HDMI input, USB, ATX and Wi-Fi. The time follows a zone set in the web
+interface at once: musl reads `/etc/localtime` once per process, so
+`panel_main.cpp` makes it read a changed file again. The knob drives a menu: a turn selects a line or changes a value,
 a press opens or applies, a hold of the button goes back, and an action that
 cannot be taken back asks for a hold of two seconds on a screen of its own.
 After 30 seconds without the knob the status returns. What is drawn follows
@@ -981,17 +1005,23 @@ set, from 30 seconds to an hour, the status only gets darker, or one of the
 pictures takes its place: a clock, a clock in front of stars, the project's
 mark or a flight through stars. Each picture keeps settings of its own:
 whether the backlight goes down and to which brightness (never above the usual
-one), what the clock shows with the time (date, address, viewers, HDMI, USB,
-ATX, Wi-Fi, Bluetooth), whether it moves by a pixel now and then (off by
+one), what the clock shows with the time (date, address, viewers, and icons
+for the HDMI input, a monitor on the HDMI output, USB, the keyboard and the
+mouse the computer has from the NanoKVM, ATX, an SD card, Ethernet, Wi-Fi,
+Bluetooth and the internet), whether it moves by a pixel now and then (off by
 default), how many stars there are, their speed and colour, and the mark's.
 The web interface has all of them, the display's menu the picture, the time
 until it starts and the picture's brightness.
+
+The internet's icon is lit while an address answers a ping: 1.1.1.1 until
+another one is set in the web interface. It is asked only while the
+screensaver shows that icon, every 30 seconds, or 10 after no answer.
 
 The turn, press or touch that ends the screensaver does nothing else, and the
 menu, with an open power section, is closed when it starts. The time until
 sleep counts from the same moment, so a display that sleeps sooner never shows
 it; the menu and the web interface say so. The settings are in
-`/etc/nkos/lcd_saver`, one a line: `picture clock`, `delay 300` and, for each
+`/etc/nkos/lcd_saver`, one a line: `picture clock`, `delay 300`, `ping 1.1.1.1` and, for each
 picture, `clock.brightness 30`. What is missing or invalid has its default.
 [lcd_saver.hpp](../../parts/panel/lcd_saver.hpp), which
 the board service and the server share, lists the names and the values.
@@ -1475,3 +1505,30 @@ and the AArch64 Alpine branch in the shared source lock. The boot environment,
 server build and image use [the same package lists](alpine.sh) as the check.
 The upstream report shows available versions in main and community. The
 image inventory records the actual OpenSSL, zlib-ng and musl packages built locally.
+
+## Video and inference
+
+[Local encoder measurements](https://github.com/dormancygrace/NanoKVM-OS/pull/1531) on a Pro Desk with LT6911UXC, using a static HDMI test chart. These figures measure encoded frames per second before network transport and browser playback.
+
+| HDMI input | MJPEG | H.264 | H.265 |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 at 120 Hz | 74.0 | 109.0 | 110.1 |
+| 2560 × 1440 at 60 Hz | 45.5 | 60.5 | 60.6 |
+| 3840 × 2160 at 30 Hz | 19.6 | 29.9 | 29.5 |
+
+Video and the NPU share a 256 MiB CMA pool. In a concurrent test, MobileNetV2 averaged 1.842 ms per inference over 1,500 runs while the video path scaled to 1080p and encoded H.265 at 46.7 fps.
+
+## 📊 Early performance measurements
+
+These results come from a single Pro Desk running the experimental kernel and minimal initramfs in [#1412](https://github.com/dormancygrace/NanoKVM-OS/pull/1412).
+
+| Component | Result |
+|---|---:|
+| Ethernet link | 1 Gbit/s |
+| TCP receive | 113 MB/s |
+| TCP transmit | 118 MB/s |
+| eMMC sequential read, buffered | 234 MB/s (271 MB/s with a 2 MiB read-ahead) |
+| eMMC sequential write, buffered | 191 MB/s |
+| eMMC random 4 KiB read, QD1 | ~11,800 IOPS |
+| eMMC 4 KiB reads, 8 parallel streams | ~25,300 IOPS |
+| eMMC 4 KiB writes, 8 parallel streams | ~23,100 IOPS |

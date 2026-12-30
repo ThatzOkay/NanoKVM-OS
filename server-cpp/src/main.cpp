@@ -76,6 +76,7 @@
 
 #include "common/loop.hpp"
 #include "common/process.hpp"
+#include "common/tz.hpp"
 
 #include <syslog.h>
 #include <cerrno>
@@ -154,6 +155,8 @@ int main(int argc, char **argv)
 	if (int status = system::run_cli(argc, argv); status >= 0) return status;
 	// Ahead of the other services while it starts (every thread created later inherits it).
 	system::startpriority::raise();
+	// Before there are threads.
+	tz::reload();
 	const config::Config &conf = config::load();
 	log::set_level(conf.logger.level);
 	// The native libraries (capture, HDMI receiver) write some messages with syslog(3): as nanokvm, not as lines
@@ -321,6 +324,7 @@ int main(int argc, char **argv)
 	// Restore any pending trial before opening the listeners. A firewall rollback loads the old policy itself.
 	if (!network::restore_pending_trial()) network::start_firewall();
 	network::start_gateway_check();
+	network::start_wifi_recovery();
 	rustdesk::start();
 	// main.go: PrepareServerCertificate before the HTTPS listener; a pair that cannot be prepared ends the start.
 	if (auto e = system::tls::prepare(conf)) {
@@ -332,8 +336,13 @@ int main(int argc, char **argv)
 		system::tls::start();
 		video::hdmi::start();
 		// StartNotifyWatch: the host's power LED and the HDMI signal while capture runs.
+		// News of the signal needs the receiver, which stopping the capture would leave without power.
+		static constexpr auto signal_wanted = [] { return video::hdmi::receiver_sleeps() && notify::wants(notify::kind_hdmi); };
+		video::hdmi::add_keep_capture(signal_wanted);
 		notify::start_host_watch([]() -> std::optional<bool> {
-			if (video::hdmi::disabled() || video::hdmi::idle_stopped()) return std::nullopt;
+			// A channel turned on after the idle stop.
+			if (video::hdmi::idle_stopped() && signal_wanted()) video::hdmi::resume_idle();
+			if (video::hdmi::disabled() || video::hdmi::idle_stopped() || video::hdmi::receiver_waking()) return std::nullopt;
 			return video::vision::hdmi_signal_active();
 		});
 		// StartScreenWatch: crashes on the host's screen, once the capture runs.
@@ -405,6 +414,7 @@ int main(int argc, char **argv)
 	input::hid_setup::stop();
 	input::hid::stop();
 	video::vision::deinit();
+	video::hdmi::stop();
 	system::logs::flush();
 	return status;
 }

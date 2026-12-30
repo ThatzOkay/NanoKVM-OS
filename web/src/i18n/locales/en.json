@@ -665,6 +665,7 @@
     "passwordLength": "Password must be between 8 and 72 characters",
     "invalidUser": "Invalid username or password",
     "locked": "Too many sign-in attempts, please try again later",
+    "lockedFor": "Too many sign-in attempts. Try again in {{time}}.",
     "globalLocked": "System under protection, please try again later",
     "error": "Unexpected error",
     "invalidCurrentPassword": "Current password is incorrect",
@@ -711,7 +712,8 @@
       "clock": "The device's clock is wrong, so the provider's answer cannot be checked. Sign in with an account of the device and set the date and time.",
       "name": "The provider gave no name that an account here can have.",
       "role": "Your account has no access to this device. Ask its administrator.",
-      "taken": "The device has another account with your name. Ask its administrator.",
+      "taken": "The device has another account with your name. If it is yours, sign in with its password and link it in Settings > Users. If not, ask the administrator.",
+      "used": "Another account of this device already signs in as this person. Remove that account or its link first.",
       "disabled": "Your account is disabled on this device.",
       "person": "Another person signed in at the provider than here.",
       "again": "The provider did not ask you to sign in again, so this is no confirmation. Use an account of the device for this action."
@@ -1025,10 +1027,19 @@
       "holdTitle": "Hold for left button down",
       "holdDesc": "Touch and keep still for about 1 second to hold the left mouse button down.",
       "dragTitle": "Move after hold to drag",
-      "dragDesc": "After the hold is active, move your finger to drag with the left button held."
+      "dragDesc": "After the hold is active, move your finger to drag with the left button held.",
+      "zoomTitle": "Spread two fingers to zoom",
+      "zoomDesc": "While zoomed in, the screen follows the remote pointer. Pinch to zoom out.",
+      "scrollTitle": "Two fingers to scroll",
+      "scrollDesc": "Move two fingers together to turn the mouse wheel."
     },
     "resetHid": "Reset HID",
-    "ch9329Note": "Input goes through a CH9329: no horizontal scrolling or side buttons, and the USB HID reset does not apply."
+    "ch9329Note": "Input goes through a CH9329: no horizontal scrolling or side buttons, and the USB HID reset does not apply.",
+    "zoom": {
+      "move": "Two fingers: move",
+      "scroll": "Two fingers: scroll",
+      "reset": "Show the whole screen"
+    }
   },
   "image": {
     "remote": {
@@ -2014,12 +2025,21 @@
           "date": "Date",
           "address": "Address",
           "viewers": "Viewers",
-          "hdmi": "HDMI",
+          "hdmi": "HDMI input",
+          "hdmiOut": "HDMI output",
           "usb": "USB",
+          "keyboard": "Keyboard",
+          "mouse": "Mouse",
           "atx": "ATX",
+          "sd": "SD card",
+          "ethernet": "Ethernet",
           "wifi": "Wi-Fi",
-          "bluetooth": "Bluetooth"
+          "bluetooth": "Bluetooth",
+          "internet": "Internet"
         },
+        "ping": "Address for the internet check",
+        "pingHelp": "While the screensaver shows it, the device pings this address every 30 seconds. An IP address or a host name.",
+        "pingInvalid": "Enter an IP address or a host name",
         "shift": "Move the clock",
         "shiftHelp": "The clock moves by a pixel now and then, so no part of the screen shows the same thing for hours.",
         "amount": "Number of stars",
@@ -3026,7 +3046,9 @@
         "resetTotp": "Reset 2FA",
         "resetTotpConfirm": "Turn off two-factor authentication for this user? They sign in with the password only until they set it up again.",
         "totpReset": "Two-factor authentication turned off",
-        "deleteExternalConfirm": "Delete the account and end its sessions? It is made again if this person signs in. To keep them out, disable it."
+        "deleteExternalConfirm": "Delete the account and end its sessions? It is made again if this person signs in. To keep them out, disable it.",
+        "linked": "OIDC: {{name}}",
+        "unlinkConfirm": "Remove this user's link to the sign-in provider and end their sessions? They can still sign in with the password."
       },
       "totp": {
         "title": "Two-factor authentication",
@@ -3095,6 +3117,18 @@
         "label": "Signs in through",
         "ldapHint": "The password and the role come from the LDAP directory.",
         "oidcHint": "The password, the second factor and the role come from the provider."
+      },
+      "oidcLink": {
+        "label": "Sign-in through {{provider}}",
+        "off": "Link this account to yours at the provider to sign in without the password of the device. The password keeps working, and the role stays.",
+        "on": "Linked to {{name}}. A new password removes the link.",
+        "link": "Link",
+        "unlink": "Unlink",
+        "unlinkConfirm": "Remove the link? Your other sign-ins end.",
+        "confirmTitle": "Link the account?",
+        "confirm": "You signed in through {{provider}} as {{name}}. Link this person to the account {{username}}?",
+        "confirmHint": "They will be able to sign in to it. If this is not you, cancel, sign out at the provider and try again.",
+        "done": "The account is linked"
       }
     },
     "security": {

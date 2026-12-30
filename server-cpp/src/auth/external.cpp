@@ -3,6 +3,7 @@
 #include "auth/session.hpp"
 #include "common/log.hpp"
 #include "common/loop.hpp"
+#include "common/text.hpp"
 #include "config/config.hpp"
 
 #include <glaze/glaze.hpp>
@@ -70,6 +71,7 @@ Check check_directory(const std::string &typed, const std::string &password)
 	if (answer.kind == ldap::Answer::Kind::failed) {
 		log::error("LDAP sign-in of {}: {}", username, answer.detail);
 		out.refusal = Check::Refusal::unavailable;
+		out.denial = sign_in_failed(answer.detail);
 		return out;
 	}
 	if (answer.kind == ldap::Answer::Kind::wrong) {
@@ -81,6 +83,7 @@ Check check_directory(const std::string &typed, const std::string &password)
 		log::warn("LDAP sign-in of {} refused: none of the {} groups of {} gives a role", username, answer.groups.size(), answer.dn);
 		lost_access(username, ldap_mark);
 		out.refusal = Check::Refusal::no_access;
+		out.denial = denied("no-role", username, answer.groups);
 		return out;
 	}
 	bool role_changed = false;
@@ -93,6 +96,7 @@ Check check_directory(const std::string &typed, const std::string &password)
 	if (error == errors::name_taken || error == errors::account_disabled) {
 		log::warn("LDAP sign-in of {} refused: {}", username, error);
 		out.refusal = Check::Refusal::no_access;
+		out.denial = denied(error == errors::name_taken ? "name-taken" : "account-disabled", username);
 	} else {
 		out.error = error;
 	}
@@ -175,6 +179,26 @@ std::string role_of(const Roles &roles, const std::vector<std::string> &groups)
 	return roles.otherwise;
 }
 
+Denial denied(const std::string &what, const std::string &username, const std::vector<std::string> &groups)
+{
+	Denial out{"security.sign-in-" + what, {{"user", username}}, ""};
+	if (what != "no-role") return out;
+	// Whole names, as many as a line of the log takes.
+	std::string list;
+	for (const auto &group : groups) {
+		const std::string name = text::valid_utf8(group) ? group : text::quote(group);
+		if (list.size() + name.size() > 500) {
+			list += list.empty() ? "…" : ", …";
+			break;
+		}
+		list += (list.empty() ? "" : ", ") + name;
+	}
+	out.vars["groups"] = list.empty() ? "–" : list;
+	return out;
+}
+
+Denial sign_in_failed(const std::string &why, const std::string &cause) { return {"security.sign-in-failed", {{"error", why}}, cause}; }
+
 Check check_password(const std::string &username, const std::string &password)
 {
 	if (ask_directory(username)) return check_directory(username, password);
@@ -232,6 +256,19 @@ void lost_access(const std::string &username, const std::string &mark)
 	// An API token asks neither the directory nor the provider, so it would outlive the access it was made with.
 	loop::post([username] { move_api_tokens(username, ""); });
 	end_sessions(username);
+}
+
+void link_lost_access(const std::string &username, const std::string &mark)
+{
+	std::string error;
+	bool ended = false;
+	store().modify(username, [&](User &u, bool &save) -> std::optional<std::string> {
+		if (!u.oidc_link || u.oidc_link->mark != mark) return std::nullopt;
+		u.token_version++;
+		save = ended = true;
+		return std::nullopt;
+	}, error);
+	if (ended) end_sessions(username);
 }
 
 void end_sessions(const std::string &username)
