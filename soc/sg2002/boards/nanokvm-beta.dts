@@ -4,3 +4,15 @@
 // No SDIO card on this board: the Wi-Fi slot stays off (no probe, no power sequence).
 &sdhci1 { status = "disabled"; };
 &wifi_pwrseq { status = "disabled"; };
+
+// UART1 with RTS/CTS, for a Bluetooth controller on the header. Its data lines move to the
+// pads labelled UART2 and the pads labelled UART1 carry RTS and CTS, so there is no UART2.
+&nanokvm_uart1_cfg {
+	uart1-pins {
+		pinmux = <PINMUX(PIN_IIC0_SCL, 1)>,		/* TX */
+			 <PINMUX(PIN_IIC0_SDA, 1)>,		/* RX */
+			 <PINMUX(PIN_JTAG_CPU_TMS, 4)>,		/* RTS */
+			 <PINMUX(PIN_JTAG_CPU_TCK, 4)>;		/* CTS */
+	};
+};
+&uart2 { status = "disabled"; };
